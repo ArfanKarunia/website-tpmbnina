@@ -144,13 +144,13 @@ export default function KeuanganUSGPage() {
           </h3>
           
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {/* 1. Cicilan Mesin (40%) */}
+            {/* 1. Biaya Belanja Awal (40%) */}
             <div className="bg-white p-6 rounded-2xl border-t-4 border-t-red-500 shadow-sm hover:shadow-md transition-all">
               <div className="flex justify-between items-start mb-4">
                 <div className="p-3 bg-red-50 text-red-600 rounded-xl"><Activity size={24} /></div>
                 <span className="text-xs font-bold px-2 py-1 bg-red-100 text-red-700 rounded-full">40%</span>
               </div>
-              <p className="text-gray-500 text-sm font-medium">Cicilan Mesin USG</p>
+              <p className="text-gray-500 text-sm font-medium">Biaya Belanja Awal</p>
               <h4 className="text-2xl font-black text-gray-900 mt-1">{formatRupiah(splits.cicilan)}</h4>
             </div>
 
