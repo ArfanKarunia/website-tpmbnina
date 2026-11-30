@@ -144,6 +144,11 @@ export default function ProtokolObatPage() {
   const [saveAsProtocolFlags, setSaveAsProtocolFlags] = useState<Record<string, boolean>>({});
   const [isSubmittingAnswer, setIsSubmittingAnswer] = useState(false);
 
+  // STATE EDIT DIAGNOSA KONSUL TERJAWAB (OWNER ONLY)
+  const [editingConsultId, setEditingConsultId] = useState<string | null>(null);
+  const [editDiagnosisText, setEditDiagnosisText] = useState<string>("");
+  const [isSubmittingEditDiagnosis, setIsSubmittingEditDiagnosis] = useState<boolean>(false);
+
   // 1. Ambil role user & profil saat halaman dimuat
   useEffect(() => {
     const fetchUserRole = async () => {
@@ -789,6 +794,45 @@ export default function ProtokolObatPage() {
       alert("Gagal mengirim jawaban konsul: " + (err.message || "Terjadi kesalahan"));
     } finally {
       setIsSubmittingAnswer(false);
+    }
+  };
+
+  // Konsul yang sedang diedit diagnosanya oleh Owner
+  const editingConsult = useMemo(
+    () => consultations.find((c) => c.id === editingConsultId) || null,
+    [consultations, editingConsultId]
+  );
+
+  // Handle Edit Diagnosa Konsul TERJAWAB oleh Owner
+  const handleEditDiagnosisConsult = async (consult: ProtocolConsultation) => {
+    const trimmedDiagnosis = editDiagnosisText.trim();
+    if (!trimmedDiagnosis) {
+      alert("Diagnosa baru wajib diisi!");
+      return;
+    }
+
+    setIsSubmittingEditDiagnosis(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const { error } = await supabase
+        .from("protocol_consultations")
+        .update({
+          diagnosis_query: trimmedDiagnosis,
+          updated_at: nowIso,
+        })
+        .eq("id", consult.id);
+
+      if (error) throw error;
+
+      await refetchData();
+      setEditingConsultId(null);
+      setEditDiagnosisText("");
+      alert("Diagnosa konsul berhasil diperbarui.");
+    } catch (err: any) {
+      console.error("Gagal memperbarui diagnosa konsul:", err);
+      alert("Gagal memperbarui diagnosa konsul: " + (err.message || "Terjadi kesalahan"));
+    } finally {
+      setIsSubmittingEditDiagnosis(false);
     }
   };
 
@@ -2168,13 +2212,27 @@ export default function ProtokolObatPage() {
                         </div>
                       ) : (
                         <div className="bg-emerald-50/60 border border-emerald-200 p-4 rounded-xl text-xs space-y-1.5">
-                          <div className="flex items-center justify-between">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="font-bold text-[10px] text-emerald-800 uppercase tracking-wider block">
                               Jawaban Bidan Nina ({item.answered_by || "Bidan Nina"})
                             </span>
-                            <span className="text-[11px] text-emerald-700">
-                              {item.answered_at ? formatDateTime(item.answered_at) : ""}
-                            </span>
+                            <div className="flex items-center gap-2">
+                              <span className="text-[11px] text-emerald-700">
+                                {item.answered_at ? formatDateTime(item.answered_at) : ""}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingConsultId(item.id);
+                                  setEditDiagnosisText(item.diagnosis_query || "");
+                                }}
+                                className="px-2 py-1 bg-white hover:bg-pink-50 text-gray-600 hover:text-pink-600 border border-emerald-200 hover:border-pink-200 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition-colors"
+                                title="Edit diagnosa konsul ini"
+                              >
+                                <Pencil size={11} />
+                                <span>Edit Diagnosa</span>
+                              </button>
+                            </div>
                           </div>
                           <p className="text-gray-800 font-medium whitespace-pre-wrap">{item.answer_text}</p>
                           {item.saved_as_protocol && (
@@ -2286,6 +2344,108 @@ export default function ProtokolObatPage() {
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL EDIT DIAGNOSA KONSUL TERJAWAB (OWNER ONLY)                           */}
+      {/* ========================================================================= */}
+      {userRole === "owner" && editingConsult && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 animate-in fade-in duration-200">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-100 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              <div className="flex items-center gap-2">
+                <div className="p-2 bg-pink-100 text-pink-600 rounded-xl">
+                  <Pencil size={18} />
+                </div>
+                <div>
+                  <h3 className="font-bold text-base text-gray-800">Edit Diagnosa Konsul</h3>
+                  <p className="text-xs text-gray-400">Perbaiki atau lengkapi diagnosa pada konsul yang sudah terjawab</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingConsultId(null);
+                  setEditDiagnosisText("");
+                }}
+                disabled={isSubmittingEditDiagnosis}
+                className="p-1 text-gray-400 hover:text-gray-600 rounded-lg hover:bg-gray-100 disabled:opacity-50"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Konteks Pasien & Diagnosa Saat Ini (Read-Only) */}
+            <div className="bg-pink-50/60 p-3.5 rounded-xl border border-pink-100 text-xs space-y-2">
+              <span className="font-bold text-[10px] text-pink-800 uppercase tracking-wider block">
+                Konteks Konsul
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-gray-700">
+                <div>
+                  <span className="text-gray-400 text-[10px] block">Nama Pasien:</span>
+                  <span className="font-bold text-gray-900">
+                    {editingConsult.patient_name || "Pasien Tanpa Nama"}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-gray-400 text-[10px] block">Diagnosa Saat Ini:</span>
+                  <span className="font-bold text-gray-900">{editingConsult.diagnosis_query || "-"}</span>
+                </div>
+              </div>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleEditDiagnosisConsult(editingConsult);
+              }}
+              className="space-y-4"
+            >
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  Diagnosa Baru <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="Masukkan diagnosa yang sudah diperbaiki..."
+                  value={editDiagnosisText}
+                  onChange={(e) => setEditDiagnosisText(e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-pink-500 outline-none text-xs font-semibold text-gray-900"
+                  autoFocus
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingConsultId(null);
+                    setEditDiagnosisText("");
+                  }}
+                  disabled={isSubmittingEditDiagnosis}
+                  className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-xl disabled:opacity-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingEditDiagnosis || !editDiagnosisText.trim()}
+                  className="px-5 py-2 text-xs font-bold text-white bg-pink-600 hover:bg-pink-700 rounded-xl shadow-xs transition-all flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {isSubmittingEditDiagnosis ? (
+                    <>
+                      <RefreshCw size={14} className="animate-spin" /> Menyimpan...
+                    </>
+                  ) : (
+                    <>
+                      <Check size={14} /> Simpan Diagnosa
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>
