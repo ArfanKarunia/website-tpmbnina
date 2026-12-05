@@ -20,11 +20,17 @@ import {
   Clock,
   Activity,
   UserCheck,
-  Plus
+  Plus,
+  Download,
+  Loader2
 } from "lucide-react";
 import Link from "next/link";
 import AncHistoryModal from "./AncHistoryModal"; 
 import { hitungKehamilan, StatusKehamilan, getTodayJakarta, parseDateOnly } from "@/lib/statusKehamilan";
+import {
+  buildLaporanTahunanKehamilanWorkbook,
+  LaporanTahunanPersalinanInput,
+} from "@/lib/laporanTahunanKehamilan";
 
 interface PregnantMom {
   id: string;
@@ -121,6 +127,7 @@ export default function KehamilanPage() {
   const [persalinanList, setPersalinanList] = useState<PersalinanRecord[]>([]);
   const [rujukan, setRujukan] = useState<RujukanRecord[]>([]);
   const [tahunLaporan, setTahunLaporan] = useState<number>(() => getTodayJakarta().getFullYear());
+  const [isExportingTahunan, setIsExportingTahunan] = useState(false);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [filterTri, setFilterTri] = useState("all"); 
@@ -1253,6 +1260,69 @@ export default function KehamilanPage() {
     return itemYear === tahunLaporan && matchesSearch;
   });
 
+  const handleExportLaporanTahunan = async () => {
+    setIsExportingTahunan(true);
+    try {
+      const startYearIso = `${tahunLaporan}-01-01T00:00:00+07:00`;
+      const nextYearIso = `${tahunLaporan + 1}-01-01T00:00:00+07:00`;
+      const PAGE_SIZE = 1000;
+      let from = 0;
+      let hasMore = true;
+      let allPersalinanYear: LaporanTahunanPersalinanInput[] = [];
+
+      while (hasMore) {
+        const { data, error } = await supabase
+          .from("persalinan")
+          .select("*, patients(name, husband_name), persalinan_bayi(*)")
+          .gte("delivery_datetime", startYearIso)
+          .lt("delivery_datetime", nextYearIso)
+          .order("delivery_datetime", { ascending: true })
+          .range(from, from + PAGE_SIZE - 1);
+
+        if (error) throw error;
+
+        if (data && data.length > 0) {
+          allPersalinanYear = allPersalinanYear.concat(data as LaporanTahunanPersalinanInput[]);
+          if (data.length < PAGE_SIZE) {
+            hasMore = false;
+          } else {
+            from += PAGE_SIZE;
+          }
+        } else {
+          hasMore = false;
+        }
+      }
+
+      const rujukanYearRows = rujukan.filter(
+        (item) => Number(item.tanggal.slice(0, 4)) === tahunLaporan
+      );
+
+      const wb = buildLaporanTahunanKehamilanWorkbook({
+        year: tahunLaporan,
+        persalinanRows: allPersalinanYear,
+        rujukanRows: rujukanYearRows,
+      });
+
+      const buffer = await wb.xlsx.writeBuffer();
+      const blob = new Blob([buffer], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      const url = window.URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `LAPORAN_KEHAMILAN_PERSALINAN_RUJUKAN_TPMB_${tahunLaporan}.xlsx`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err: any) {
+      console.error("Gagal export laporan tahunan:", err);
+      alert("Gagal membuat laporan tahunan: " + (err?.message || "Terjadi kesalahan."));
+    } finally {
+      setIsExportingTahunan(false);
+    }
+  };
+
   const currentYear = getTodayJakarta().getFullYear();
   const tahunOptions = Array.from(
     { length: Math.max(currentYear - 2024 + 1, 1) },
@@ -1283,19 +1353,40 @@ export default function KehamilanPage() {
           <p className="text-xs font-semibold uppercase tracking-wider text-gray-500">Tahun Laporan</p>
           <p className="text-sm font-bold text-gray-800">Menampilkan data tahun {tahunLaporan}</p>
         </div>
-        <label className="flex items-center gap-2 text-sm font-semibold text-gray-700">
-          Tahun
-          <select
-            aria-label="Tahun laporan"
-            value={tahunLaporan}
-            onChange={(event) => setTahunLaporan(Number(event.target.value))}
-            className="border border-gray-200 rounded-lg bg-gray-50 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-pink-500"
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+            Tahun
+            <select
+              aria-label="Tahun laporan"
+              value={tahunLaporan}
+              onChange={(event) => setTahunLaporan(Number(event.target.value))}
+              disabled={isExportingTahunan}
+              className="border border-gray-200 rounded-lg bg-gray-50 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-pink-500 disabled:opacity-50"
+            >
+              {tahunOptions.map((year) => (
+                <option key={year} value={year}>{year}</option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            onClick={handleExportLaporanTahunan}
+            disabled={isExportingTahunan}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-bold shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {tahunOptions.map((year) => (
-              <option key={year} value={year}>{year}</option>
-            ))}
-          </select>
-        </label>
+            {isExportingTahunan ? (
+              <>
+                <Loader2 size={16} className="animate-spin" />
+                <span>Menyiapkan...</span>
+              </>
+            ) : (
+              <>
+                <Download size={16} />
+                <span>Export Excel Laporan Tahunan</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* TABS UTAMA */}
