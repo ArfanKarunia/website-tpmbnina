@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { createClient } from "@/app/utils/supabase/client";
 import { 
   Search, 
@@ -30,6 +30,7 @@ interface PregnantMom {
   id: string;
   name: string;
   address: string;
+  birth_date?: string | null;
   phone: string;
   hpht: string;
   husband_name?: string;
@@ -81,6 +82,23 @@ interface PersalinanRecord {
   persalinan_bayi?: PersalinanBayiItem[];
 }
 
+interface RujukanRecord {
+  id: string;
+  patient_id: string | null;
+  tanggal: string;
+  no_sk: string;
+  nama: string;
+  umur: number | null;
+  gravida_ke: number | null;
+  dugaan_diagnosa: string;
+  alamat: string | null;
+  tindakan: string | null;
+  tempat_rujukan: string;
+  ket: string | null;
+  staff_name: string | null;
+  created_at: string;
+}
+
 interface EditBayiDraft {
   tempId: string;
   id?: string;
@@ -96,11 +114,13 @@ interface EditBayiDraft {
 }
 
 export default function KehamilanPage() {
-  const supabase = createClient();
-  const [activeTab, setActiveTab] = useState<"aktif" | "follow_up" | "koreksi" | "bersalin">("aktif");
+  const supabase = useMemo(() => createClient(), []);
+  const [activeTab, setActiveTab] = useState<"aktif" | "follow_up" | "koreksi" | "bersalin" | "rujukan">("aktif");
 
   const [moms, setMoms] = useState<PregnantMom[]>([]);
   const [persalinanList, setPersalinanList] = useState<PersalinanRecord[]>([]);
+  const [rujukan, setRujukan] = useState<RujukanRecord[]>([]);
+  const [tahunLaporan, setTahunLaporan] = useState<number>(() => getTodayJakarta().getFullYear());
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [filterTri, setFilterTri] = useState("all"); 
@@ -177,6 +197,83 @@ export default function KehamilanPage() {
   const [editStaffName, setEditStaffName] = useState<string>("");
   const [isSavingEdit, setIsSavingEdit] = useState<boolean>(false);
 
+  // Modal Tambah Rujukan
+  const [isRujukanModalOpen, setIsRujukanModalOpen] = useState(false);
+  const [rujukanPatientQuery, setRujukanPatientQuery] = useState("");
+  const [rujukanPatientId, setRujukanPatientId] = useState<string | null>(null);
+  const [rujukanTanggal, setRujukanTanggal] = useState("");
+  const [rujukanNama, setRujukanNama] = useState("");
+  const [rujukanUmur, setRujukanUmur] = useState("");
+  const [rujukanGravidaKe, setRujukanGravidaKe] = useState("");
+  const [rujukanDugaanDiagnosa, setRujukanDugaanDiagnosa] = useState("");
+  const [rujukanAlamat, setRujukanAlamat] = useState("");
+  const [rujukanTindakan, setRujukanTindakan] = useState("");
+  const [rujukanTempat, setRujukanTempat] = useState("");
+  const [rujukanKet, setRujukanKet] = useState("");
+  const [rujukanNoSkPreview, setRujukanNoSkPreview] = useState("");
+  const [isSavingRujukan, setIsSavingRujukan] = useState(false);
+  const [rujukanFeedback, setRujukanFeedback] = useState<{
+    type: "success" | "error";
+    title: string;
+    message: string;
+  } | null>(null);
+
+  const getTodayInput = () => {
+    const today = getTodayJakarta();
+    const pad = (value: number) => String(value).padStart(2, "0");
+    return `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
+  };
+
+  const monthToRoman = (month: number) => {
+    const romanMonths = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"];
+    return romanMonths[month - 1] || "";
+  };
+
+  const calculateAgeAtDate = (birthDate: string | null | undefined, referenceDate: string) => {
+    if (!birthDate || !referenceDate) return null;
+    const [birthYear, birthMonth, birthDay] = birthDate.slice(0, 10).split("-").map(Number);
+    const [refYear, refMonth, refDay] = referenceDate.slice(0, 10).split("-").map(Number);
+    if (![birthYear, birthMonth, birthDay, refYear, refMonth, refDay].every(Number.isFinite)) return null;
+
+    let age = refYear - birthYear;
+    if (refMonth < birthMonth || (refMonth === birthMonth && refDay < birthDay)) age -= 1;
+    return age >= 0 ? age : null;
+  };
+
+  const formatRujukanDate = (dateStr: string) => {
+    const [year, month, day] = dateStr.slice(0, 10).split("-");
+    return year && month && day ? `${day}/${month}/${year}` : dateStr;
+  };
+
+  const getNextRujukanNoSk = useCallback(async (tanggal: string) => {
+    const [year, month] = tanggal.split("-").map(Number);
+    if (!year || !month || month < 1 || month > 12) {
+      throw new Error("Tanggal rujukan tidak valid.");
+    }
+
+    const startDate = `${year}-${String(month).padStart(2, "0")}-01`;
+    const nextMonth = month === 12 ? 1 : month + 1;
+    const nextYear = month === 12 ? year + 1 : year;
+    const endDate = `${nextYear}-${String(nextMonth).padStart(2, "0")}-01`;
+
+    const { data, error } = await supabase
+      .from("rujukan")
+      .select("no_sk")
+      .gte("tanggal", startDate)
+      .lt("tanggal", endDate);
+
+    if (error) throw error;
+
+    const highestNumber = (data || []).reduce((highest, row) => {
+      const match = String(row.no_sk || "").match(/^(\d+)\/TPMBNINA\/RJK\//);
+      const current = match ? Number.parseInt(match[1], 10) : 0;
+      return Number.isFinite(current) ? Math.max(highest, current) : highest;
+    }, 0);
+
+    const sequence = String(highestNumber + 1).padStart(3, "0");
+    return `${sequence}/TPMBNINA/RJK/${monthToRoman(month)}/${year}`;
+  }, [supabase]);
+
   const fetchData = useCallback(async () => {
     setLoading(true);
 
@@ -196,6 +293,7 @@ export default function KehamilanPage() {
           id: p.id,
           name: p.name,
           address: p.address || "-",
+          birth_date: p.birth_date || null,
           phone: p.phone || "",
           hpht: p.hpht,
           husband_name: p.husband_name || "",
@@ -221,12 +319,188 @@ export default function KehamilanPage() {
       setPersalinanList(persData as PersalinanRecord[]);
     }
 
+    // 3. Ambil buku rujukan, urut tanggal lalu NO SK menaik
+    const { data: rujukanData, error: rujukanErr } = await supabase
+      .from("rujukan")
+      .select("*")
+      .order("tanggal", { ascending: true })
+      .order("no_sk", { ascending: true });
+
+    if (rujukanErr) console.error("Error fetching rujukan:", rujukanErr);
+    if (rujukanData) {
+      setRujukan(rujukanData as RujukanRecord[]);
+    }
+
     setLoading(false);
   }, [supabase]);
 
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  useEffect(() => {
+    if (!isRujukanModalOpen || !rujukanTanggal) {
+      setRujukanNoSkPreview("");
+      return;
+    }
+
+    let cancelled = false;
+    setRujukanNoSkPreview("Menghitung...");
+    getNextRujukanNoSk(rujukanTanggal)
+      .then((nextNoSk) => {
+        if (!cancelled) setRujukanNoSkPreview(nextNoSk);
+      })
+      .catch((error) => {
+        console.error("Gagal menghitung preview NO SK:", error);
+        if (!cancelled) setRujukanNoSkPreview("Gagal menghitung nomor");
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [getNextRujukanNoSk, isRujukanModalOpen, rujukanTanggal]);
+
+  const handleOpenRujukanModal = () => {
+    setRujukanPatientQuery("");
+    setRujukanPatientId(null);
+    setRujukanTanggal(getTodayInput());
+    setRujukanNama("");
+    setRujukanUmur("");
+    setRujukanGravidaKe("");
+    setRujukanDugaanDiagnosa("");
+    setRujukanAlamat("");
+    setRujukanTindakan("");
+    setRujukanTempat("");
+    setRujukanKet("");
+    setRujukanNoSkPreview("");
+    setIsRujukanModalOpen(true);
+  };
+
+  const handleCloseRujukanModal = () => {
+    if (!isSavingRujukan) setIsRujukanModalOpen(false);
+  };
+
+  const handleRujukanPatientInput = (value: string) => {
+    setRujukanPatientQuery(value);
+    const selected = moms.find((mom) => mom.name.toLowerCase() === value.trim().toLowerCase());
+
+    if (!selected) {
+      setRujukanPatientId(null);
+      return;
+    }
+
+    setRujukanPatientId(selected.id);
+    setRujukanNama(selected.name);
+    setRujukanAlamat(selected.address === "-" ? "" : selected.address);
+    const age = calculateAgeAtDate(selected.birth_date, rujukanTanggal);
+    setRujukanUmur(age === null ? "" : String(age));
+  };
+
+  const handleRujukanTanggalChange = (tanggal: string) => {
+    setRujukanTanggal(tanggal);
+    if (tanggal) {
+      setRujukanNoSkPreview("Menghitung...");
+      getNextRujukanNoSk(tanggal)
+        .then(setRujukanNoSkPreview)
+        .catch((error) => {
+          console.error("Gagal menghitung preview NO SK:", error);
+          setRujukanNoSkPreview("Gagal menghitung nomor");
+        });
+    } else {
+      setRujukanNoSkPreview("");
+    }
+
+    if (!rujukanPatientId) return;
+
+    const selected = moms.find((mom) => mom.id === rujukanPatientId);
+    const age = calculateAgeAtDate(selected?.birth_date, tanggal);
+    setRujukanUmur(age === null ? "" : String(age));
+  };
+
+  const handleSaveRujukan = async () => {
+    if (!rujukanTanggal) {
+      setRujukanFeedback({ type: "error", title: "Data belum lengkap", message: "Tanggal rujukan wajib diisi." });
+      return;
+    }
+    if (!rujukanNama.trim()) {
+      setRujukanFeedback({ type: "error", title: "Data belum lengkap", message: "Nama yang dirujuk wajib diisi." });
+      return;
+    }
+    if (!rujukanDugaanDiagnosa.trim()) {
+      setRujukanFeedback({ type: "error", title: "Data belum lengkap", message: "Dugaan diagnosa wajib diisi." });
+      return;
+    }
+    if (!rujukanTempat.trim()) {
+      setRujukanFeedback({ type: "error", title: "Data belum lengkap", message: "Tempat rujukan wajib diisi." });
+      return;
+    }
+
+    const parsedUmur = rujukanUmur.trim() === "" ? null : Number(rujukanUmur);
+    if (parsedUmur !== null && (!Number.isInteger(parsedUmur) || parsedUmur < 0)) {
+      setRujukanFeedback({ type: "error", title: "Umur tidak valid", message: "Umur harus berupa angka bulat 0 atau lebih." });
+      return;
+    }
+
+    const parsedGravida = rujukanGravidaKe.trim() === "" ? null : Number(rujukanGravidaKe);
+    if (parsedGravida !== null && (!Number.isInteger(parsedGravida) || parsedGravida <= 0)) {
+      setRujukanFeedback({ type: "error", title: "Gravida tidak valid", message: "Gravida ke harus berupa angka bulat lebih dari 0." });
+      return;
+    }
+
+    setIsSavingRujukan(true);
+    try {
+      // Hitung ulang dari data terbaru tepat sebelum insert untuk mengurangi risiko nomor bentrok.
+      const noSk = await getNextRujukanNoSk(rujukanTanggal);
+
+      const { data: { user } } = await supabase.auth.getUser();
+      let staffName = user?.user_metadata?.name || user?.user_metadata?.full_name || user?.email || "Staff";
+      if (user) {
+        const { data: profile } = await supabase
+          .from("profiles")
+          .select("name")
+          .eq("id", user.id)
+          .maybeSingle();
+        if (profile?.name) staffName = profile.name;
+      }
+
+      const { error } = await supabase
+        .from("rujukan")
+        .insert({
+          patient_id: rujukanPatientId,
+          tanggal: rujukanTanggal,
+          no_sk: noSk,
+          nama: rujukanNama.trim(),
+          umur: parsedUmur,
+          gravida_ke: parsedGravida,
+          dugaan_diagnosa: rujukanDugaanDiagnosa.trim(),
+          alamat: rujukanAlamat.trim() || null,
+          tindakan: rujukanTindakan.trim() || null,
+          tempat_rujukan: rujukanTempat.trim(),
+          ket: rujukanKet.trim() || null,
+          staff_name: staffName,
+        });
+
+      if (error) throw error;
+
+      setIsRujukanModalOpen(false);
+      await fetchData();
+      setRujukanFeedback({
+        type: "success",
+        title: "Rujukan berhasil disimpan",
+        message: `Data tersimpan dengan NO SK ${noSk}.`,
+      });
+    } catch (error: unknown) {
+      console.error("Gagal menyimpan rujukan:", error);
+      const errorMessage = error instanceof Error ? error.message : "Terjadi kesalahan.";
+      setRujukanFeedback({
+        type: "error",
+        title: "Rujukan gagal disimpan",
+        message: errorMessage,
+      });
+    } finally {
+      setIsSavingRujukan(false);
+    }
+  };
 
   // Modal Edit HPHT Handlers
   const handleOpenEditHpht = (mom: PregnantMom) => {
@@ -969,6 +1243,22 @@ export default function KehamilanPage() {
     return momNameMatch || babyNameMatch;
   });
 
+  const filteredRujukan = rujukan.filter((item) => {
+    const itemYear = Number(item.tanggal.slice(0, 4));
+    const query = searchTerm.trim().toLowerCase();
+    const matchesSearch = !query
+      || item.nama.toLowerCase().includes(query)
+      || item.no_sk.toLowerCase().includes(query)
+      || item.tempat_rujukan.toLowerCase().includes(query);
+    return itemYear === tahunLaporan && matchesSearch;
+  });
+
+  const currentYear = getTodayJakarta().getFullYear();
+  const tahunOptions = Array.from(
+    { length: Math.max(currentYear - 2024 + 1, 1) },
+    (_, index) => 2024 + index
+  );
+
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
       
@@ -987,8 +1277,29 @@ export default function KehamilanPage() {
         </div>
       </div>
 
+      {/* KONTROL TAHUN LAPORAN */}
+      <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wider text-gray-500">Tahun Laporan</p>
+          <p className="text-sm font-bold text-gray-800">Menampilkan data tahun {tahunLaporan}</p>
+        </div>
+        <label className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+          Tahun
+          <select
+            aria-label="Tahun laporan"
+            value={tahunLaporan}
+            onChange={(event) => setTahunLaporan(Number(event.target.value))}
+            className="border border-gray-200 rounded-lg bg-gray-50 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-pink-500"
+          >
+            {tahunOptions.map((year) => (
+              <option key={year} value={year}>{year}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+
       {/* TABS UTAMA */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         <button
           type="button"
           onClick={() => setActiveTab("aktif")}
@@ -1062,6 +1373,25 @@ export default function KehamilanPage() {
           </div>
           <span className="text-[11px] opacity-80">Arsip persalinan & skrining BBL</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab("rujukan")}
+          className={`p-4 rounded-xl border text-left transition-all ${
+            activeTab === "rujukan"
+              ? "bg-teal-600 text-white border-teal-600 shadow-md"
+              : "bg-white border-teal-100 hover:border-teal-300 text-gray-800"
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wider opacity-90">Rujukan</span>
+            <FileText size={18} className="opacity-80" />
+          </div>
+          <div className={`text-2xl font-bold mt-2 ${activeTab === "rujukan" ? "text-white" : "text-teal-600"}`}>
+            {rujukan.filter((item) => Number(item.tanggal.slice(0, 4)) === tahunLaporan).length}
+          </div>
+          <span className="text-[11px] opacity-80">Buku rujukan tahun {tahunLaporan}</span>
+        </button>
       </div>
 
       {/* SEARCH BAR */}
@@ -1073,6 +1403,8 @@ export default function KehamilanPage() {
             placeholder={
               activeTab === "bersalin"
                 ? "Cari nama ibu atau nama bayi yang telah bersalin..."
+                : activeTab === "rujukan"
+                  ? "Cari nama, NO SK, atau tempat rujukan..."
                 : "Cari nama ibu hamil..."
             }
             className="w-full pl-11 pr-4 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-pink-500 text-sm"
@@ -1692,7 +2024,308 @@ export default function KehamilanPage() {
               )}
             </div>
           )}
+
+          {/* TAB 5: RUJUKAN */}
+          {activeTab === "rujukan" && (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold text-gray-800">Buku Rujukan {tahunLaporan}</h2>
+                  <p className="text-xs text-gray-500">Data pasien hamil yang dirujuk ke fasilitas lain.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleOpenRujukanModal}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-sm font-bold shadow-sm transition-colors"
+                >
+                  <Plus size={16} /> Tambah Rujukan
+                </button>
+              </div>
+
+              {filteredRujukan.length > 0 ? (
+                <div className="bg-white rounded-2xl border border-teal-100 shadow-sm overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[1400px] text-xs text-left">
+                      <thead className="bg-teal-50 text-teal-900 uppercase tracking-wider">
+                        <tr>
+                          <th className="px-3 py-3 font-bold">Tanggal</th>
+                          <th className="px-3 py-3 font-bold">NO SK</th>
+                          <th className="px-3 py-3 font-bold">Nama Yang Dirujuk</th>
+                          <th className="px-3 py-3 font-bold">Umur</th>
+                          <th className="px-3 py-3 font-bold">Gravida ke</th>
+                          <th className="px-3 py-3 font-bold">Dugaan Diagnosa</th>
+                          <th className="px-3 py-3 font-bold">Alamat</th>
+                          <th className="px-3 py-3 font-bold">Tindakan</th>
+                          <th className="px-3 py-3 font-bold">Tempat Rujukan</th>
+                          <th className="px-3 py-3 font-bold">Ket</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {filteredRujukan.map((item) => (
+                          <tr key={item.id} className="hover:bg-teal-50/40 align-top">
+                            <td className="px-3 py-3 whitespace-nowrap font-medium text-gray-700">{formatRujukanDate(item.tanggal)}</td>
+                            <td className="px-3 py-3 whitespace-nowrap font-semibold text-teal-700">{item.no_sk}</td>
+                            <td className="px-3 py-3 font-semibold text-gray-900">{item.nama}</td>
+                            <td className="px-3 py-3 text-gray-700">{item.umur ?? "-"}</td>
+                            <td className="px-3 py-3 text-gray-700">{item.gravida_ke ?? "-"}</td>
+                            <td className="px-3 py-3 text-gray-700">{item.dugaan_diagnosa}</td>
+                            <td className="px-3 py-3 text-gray-700">{item.alamat || "-"}</td>
+                            <td className="px-3 py-3 text-gray-700">{item.tindakan || "-"}</td>
+                            <td className="px-3 py-3 font-medium text-gray-800">{item.tempat_rujukan}</td>
+                            <td className="px-3 py-3 text-gray-700">{item.ket || "-"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-center py-16 bg-white rounded-3xl border border-dashed border-teal-200">
+                  <FileText size={48} className="mx-auto mb-3 text-teal-300" />
+                  <h3 className="text-gray-800 font-bold">Belum ada data rujukan tahun {tahunLaporan}</h3>
+                  <p className="text-gray-500 text-xs mt-1">Gunakan tombol Tambah Rujukan untuk mencatat rujukan baru.</p>
+                </div>
+              )}
+            </div>
+          )}
         </>
+      )}
+
+      {/* MODAL TAMBAH RUJUKAN */}
+      {isRujukanModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 animate-in fade-in duration-200">
+          <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-gray-100 flex items-center justify-between bg-teal-50/70">
+              <div className="flex items-center gap-2">
+                <FileText className="text-teal-600" size={20} />
+                <div>
+                  <h3 className="font-bold text-gray-800 text-base">Tambah Rujukan</h3>
+                  <p className="text-xs text-gray-500">Catat pasien yang dirujuk ke fasilitas lain.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Tutup dialog tambah rujukan"
+                onClick={handleCloseRujukanModal}
+                disabled={isSavingRujukan}
+                className="text-gray-400 hover:text-gray-600 p-1 disabled:opacity-50"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="p-5 sm:p-6 overflow-y-auto space-y-4 text-sm">
+              <div>
+                <label htmlFor="rujukan-patient" className="block text-xs font-semibold text-gray-700 mb-1">
+                  Pilih Pasien <span className="font-normal text-gray-400">(opsional — kosongkan untuk isi manual)</span>
+                </label>
+                <input
+                  id="rujukan-patient"
+                  list="rujukan-patient-options"
+                  type="text"
+                  value={rujukanPatientQuery}
+                  onChange={(event) => handleRujukanPatientInput(event.target.value)}
+                  placeholder="Cari atau pilih nama pasien..."
+                  autoComplete="off"
+                  disabled={isSavingRujukan}
+                  className="w-full border rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none bg-white"
+                />
+                <datalist id="rujukan-patient-options">
+                  {moms.map((mom) => (
+                    <option key={mom.id} value={mom.name}>{mom.address}</option>
+                  ))}
+                </datalist>
+                {rujukanPatientId && (
+                  <p className="text-[11px] text-teal-700 mt-1">Pasien dipilih — Nama, Umur, dan Alamat telah diisi otomatis dan tetap dapat diedit.</p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="rujukan-tanggal" className="block text-xs font-semibold text-gray-700 mb-1">
+                    Tanggal <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    id="rujukan-tanggal"
+                    type="date"
+                    value={rujukanTanggal}
+                    onChange={(event) => handleRujukanTanggalChange(event.target.value)}
+                    disabled={isSavingRujukan}
+                    className="w-full border rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none bg-white"
+                  />
+                </div>
+                <div className="rounded-xl border border-teal-200 bg-teal-50 px-3 py-2.5 flex flex-col justify-center">
+                  <span className="text-[11px] font-semibold text-teal-700">Nomor SK yang akan dibuat:</span>
+                  <strong className="text-sm text-teal-900 break-all">{rujukanNoSkPreview || "-"}</strong>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="rujukan-nama" className="block text-xs font-semibold text-gray-700 mb-1">
+                    Nama <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    id="rujukan-nama"
+                    type="text"
+                    value={rujukanNama}
+                    onChange={(event) => setRujukanNama(event.target.value)}
+                    placeholder="Nama pasien yang dirujuk"
+                    disabled={isSavingRujukan}
+                    className="w-full border rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none bg-white"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="rujukan-umur" className="block text-xs font-semibold text-gray-700 mb-1">Umur</label>
+                    <input
+                      id="rujukan-umur"
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={rujukanUmur}
+                      onChange={(event) => setRujukanUmur(event.target.value)}
+                      placeholder="Tahun"
+                      disabled={isSavingRujukan}
+                      className="w-full border rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="rujukan-gravida" className="block text-xs font-semibold text-gray-700 mb-1">Gravida ke</label>
+                    <input
+                      id="rujukan-gravida"
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={rujukanGravidaKe}
+                      onChange={(event) => setRujukanGravidaKe(event.target.value)}
+                      placeholder="Contoh: 2"
+                      disabled={isSavingRujukan}
+                      className="w-full border rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none bg-white"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="rujukan-diagnosa" className="block text-xs font-semibold text-gray-700 mb-1">
+                  Dugaan Diagnosa <span className="text-red-500">*</span>
+                </label>
+                <textarea
+                  id="rujukan-diagnosa"
+                  rows={2}
+                  value={rujukanDugaanDiagnosa}
+                  onChange={(event) => setRujukanDugaanDiagnosa(event.target.value)}
+                  placeholder="Dugaan diagnosa / indikasi rujukan"
+                  disabled={isSavingRujukan}
+                  className="w-full border rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none bg-white"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="rujukan-alamat" className="block text-xs font-semibold text-gray-700 mb-1">Alamat</label>
+                <textarea
+                  id="rujukan-alamat"
+                  rows={2}
+                  value={rujukanAlamat}
+                  onChange={(event) => setRujukanAlamat(event.target.value)}
+                  placeholder="Alamat pasien"
+                  disabled={isSavingRujukan}
+                  className="w-full border rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none bg-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="rujukan-tindakan" className="block text-xs font-semibold text-gray-700 mb-1">Tindakan</label>
+                  <textarea
+                    id="rujukan-tindakan"
+                    rows={2}
+                    value={rujukanTindakan}
+                    onChange={(event) => setRujukanTindakan(event.target.value)}
+                    placeholder="Tindakan sebelum dirujuk"
+                    disabled={isSavingRujukan}
+                    className="w-full border rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none bg-white"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="rujukan-tempat" className="block text-xs font-semibold text-gray-700 mb-1">
+                    Tempat Rujukan <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    id="rujukan-tempat"
+                    type="text"
+                    value={rujukanTempat}
+                    onChange={(event) => setRujukanTempat(event.target.value)}
+                    placeholder="Contoh: RSUD Kanjuruhan"
+                    disabled={isSavingRujukan}
+                    className="w-full border rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none bg-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="rujukan-ket" className="block text-xs font-semibold text-gray-700 mb-1">Ket</label>
+                <textarea
+                  id="rujukan-ket"
+                  rows={2}
+                  value={rujukanKet}
+                  onChange={(event) => setRujukanKet(event.target.value)}
+                  placeholder="Keterangan tambahan"
+                  disabled={isSavingRujukan}
+                  className="w-full border rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none bg-white"
+                />
+              </div>
+            </div>
+
+            <div className="p-4 sm:p-5 border-t border-gray-100 flex justify-end gap-2 bg-gray-50">
+              <button
+                type="button"
+                onClick={handleCloseRujukanModal}
+                disabled={isSavingRujukan}
+                className="px-4 py-2 border rounded-lg text-sm font-semibold text-gray-600 hover:bg-gray-100 disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveRujukan}
+                disabled={isSavingRujukan}
+                className="px-5 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-sm font-semibold disabled:opacity-50 shadow-sm"
+              >
+                {isSavingRujukan ? "Menyimpan..." : "Simpan Rujukan"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {rujukanFeedback && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 animate-in fade-in duration-200">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="rujukan-feedback-title"
+            className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl"
+          >
+            <div className="flex items-start gap-3">
+              <div className={`rounded-full p-2 ${rujukanFeedback.type === "success" ? "bg-emerald-100 text-emerald-600" : "bg-red-100 text-red-600"}`}>
+                {rujukanFeedback.type === "success" ? <CheckCircle2 size={24} /> : <AlertCircle size={24} />}
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 id="rujukan-feedback-title" className="font-bold text-gray-900">{rujukanFeedback.title}</h3>
+                <p className="mt-1 text-sm text-gray-600 break-words">{rujukanFeedback.message}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRujukanFeedback(null)}
+              className={`mt-5 w-full rounded-lg px-4 py-2.5 text-sm font-semibold text-white ${rujukanFeedback.type === "success" ? "bg-emerald-600 hover:bg-emerald-700" : "bg-red-600 hover:bg-red-700"}`}
+            >
+              Mengerti
+            </button>
+          </div>
+        </div>
       )}
 
       {/* MODAL RIWAYAT ANC */}
