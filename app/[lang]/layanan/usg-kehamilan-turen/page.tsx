@@ -6,7 +6,7 @@ import FloatingWhatsApp from "../../../components/FloatingWhatsApp";
 import { getDictionary } from "../../../utils/get-dictionary";
 
 // Halaman jawaban USG (SEO/AEO/GEO) — fakta dikonfirmasi 20 Desember 2026:
-// harga sesuai formulir reservasi live (berwarna sudah turun Rp10.000),
+// harga sesuai formulir reservasi live (harga tetap, keputusan Bidan Nina),
 // termasuk cetak hasil foto; jadwal Selasa/Jumat/Sabtu/Minggu; klinik buka
 // 06.00–20.00 WIB; bawa Buku KIA + KTP; USG bisa BPJS, langsung datang.
 
@@ -138,8 +138,8 @@ export default async function UsgKehamilanTuren({
 
         <h2 className="text-2xl font-bold text-gray-900 mb-2">Harga USG</h2>
         <p className="text-sm text-gray-500 mb-4">
-          Per 20 Desember 2026. Harga USG berwarna sudah harga setelah turun
-          Rp10.000. Semua harga termasuk cetak hasil foto.
+          Harga berlaku saat ini, per 20 Desember 2026. Semua harga termasuk
+          cetak hasil foto.
         </p>
         <div className="overflow-hidden rounded-2xl border border-pink-100 mb-12">
           <table className="w-full text-left">
