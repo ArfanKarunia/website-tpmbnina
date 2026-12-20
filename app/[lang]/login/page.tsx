@@ -42,15 +42,15 @@ export default function LoginPage() {
         const otp = Math.floor(1000 + Math.random() * 9000).toString();
         setGeneratedOtp(otp);
 
-        const TELEGRAM_TOKEN = "8446632244:AAG461X_q3poobfwH872tGm4299Zp8nwzd0";
-        const CHAT_ID = "-5155147505";
-        const message = `🚨 *LOGIN STAF TERDETEKSI*\n\nSeseorang mencoba masuk ke aplikasi SIBIDAN menggunakan akun Staf.\n\nKode OTP: *${otp}*\n\n_Berikan kode ini kepada staf yang sedang bertugas hari ini._`;
-
-        await fetch(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage`, {
+        const otpResponse = await fetch("/api/staff-otp", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ chat_id: CHAT_ID, text: message, parse_mode: "Markdown" }),
+          body: JSON.stringify({ otp }),
         });
+
+        if (!otpResponse.ok) {
+          throw new Error("Gagal mengirim OTP");
+        }
 
         setShowOtp(true); 
         setLoading(false);
