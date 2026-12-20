@@ -12,6 +12,9 @@ const poppins = Poppins({
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://www.tpmbnina.com"),
+  verification: {
+    google: "QRUC2dKPH8wpQFZxkbzYE_r3IBnk2V9OkSOl2h8obbo",
+  },
   // 1. Meta Dasar
   title: "TPMB Nina Rahayu | Klinik Bidan & USG Kehamilan di Malang",
   description: "Klinik TPMB Nina Rahayu menyediakan layanan kebidanan profesional, pemeriksaan kehamilan, persalinan, serta USG 2D/3D/4D terpercaya di wilayah Malang.",
