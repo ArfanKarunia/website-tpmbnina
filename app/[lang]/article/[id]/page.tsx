@@ -6,7 +6,35 @@ import { ArrowLeft, Calendar, User } from "lucide-react";
 export const revalidate = 0; 
 
 interface ArticleDetailProps {
-  params: Promise<{ id: string }>; 
+  params: Promise<{ id: string }>;
+}
+
+export async function generateMetadata({ params }: ArticleDetailProps) {
+  const { id } = await params;
+  const supabase = await createClient();
+  const { data: article } = await supabase
+    .from('articles')
+    .select('title, excerpt, category')
+    .eq('id', id)
+    .single();
+
+  if (!article) return { title: "Artikel | TPMB Nina Rahayu" };
+
+  return {
+    title: `${article.title} | TPMB Nina Rahayu`,
+    description: article.excerpt || `Artikel edukasi ${article.category || "kesehatan ibu & anak"} dari TPMB Nina Rahayu, Turen, Malang.`,
+    alternates: {
+      canonical: `https://www.tpmbnina.com/id/article/${id}`,
+    },
+    openGraph: {
+      title: article.title,
+      description: article.excerpt || undefined,
+      type: "article",
+      url: `https://www.tpmbnina.com/id/article/${id}`,
+      siteName: "TPMB Nina Rahayu",
+      locale: "id_ID",
+    },
+  };
 }
 
 export default async function ArticleDetail({ params }: ArticleDetailProps) {

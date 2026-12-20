@@ -11,6 +11,7 @@ const poppins = Poppins({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://www.tpmbnina.com"),
   // 1. Meta Dasar
   title: "TPMB Nina Rahayu | Klinik Bidan & USG Kehamilan di Malang",
   description: "Klinik TPMB Nina Rahayu menyediakan layanan kebidanan profesional, pemeriksaan kehamilan, persalinan, serta USG 2D/3D/4D terpercaya di wilayah Malang.",
@@ -49,6 +50,52 @@ export const metadata: Metadata = {
     locale: "id_ID",
     type: "website",
   },
+
+  // 5. Twitter Card
+  twitter: {
+    card: "summary_large_image",
+    title: "TPMB Nina Rahayu | Klinik Bidan & USG Kehamilan di Malang",
+    description: "Layanan kebidanan profesional dan USG 2D/3D/4D terpercaya di Malang.",
+    images: ["/assets/logo-bidandelima.png"],
+  },
+};
+
+// Structured data entitas klinik (SEO/AEO/GEO) — fakta sesuai footer &
+// halaman reservasi: alamat, telepon/WhatsApp, Instagram, layanan, jadwal USG.
+const clinicJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "MedicalClinic",
+  "@id": "https://www.tpmbnina.com/#klinik",
+  name: "TPMB Nina Rahayu",
+  url: "https://www.tpmbnina.com/id",
+  logo: "https://www.tpmbnina.com/assets/logo-bidandelima.png",
+  image: "https://www.tpmbnina.com/assets/logo-bidandelima.png",
+  description:
+    "Tempat Praktik Mandiri Bidan (TPMB) Nina Rahayu di Gedog Wetan, Turen, Kab. Malang. Layanan pemeriksaan kehamilan, persalinan, USG 2D/3D/4D, KB, dan kesehatan ibu & anak. Berpraktik sejak lebih dari 30 tahun.",
+  telephone: "+6281335830986",
+  address: {
+    "@type": "PostalAddress",
+    streetAddress: "Jl. Raya Lesti RT03/RW11, Gedog Wetan",
+    addressLocality: "Turen",
+    addressRegion: "Jawa Timur",
+    postalCode: "65175",
+    addressCountry: "ID",
+  },
+  areaServed: ["Turen", "Kabupaten Malang", "Malang"],
+  sameAs: ["https://www.instagram.com/sobatbidan.nina"],
+  medicalSpecialty: "Midwifery",
+  availableService: [
+    { "@type": "MedicalProcedure", name: "Pemeriksaan Kehamilan (ANC)" },
+    { "@type": "MedicalProcedure", name: "Persalinan" },
+    { "@type": "MedicalProcedure", name: "USG Kehamilan 2D/3D/4D" },
+    { "@type": "MedicalProcedure", name: "Keluarga Berencana (KB)" },
+    { "@type": "MedicalProcedure", name: "Kesehatan Ibu & Anak" },
+  ],
+  potentialAction: {
+    "@type": "ReserveAction",
+    target: "https://www.tpmbnina.com/id/reservasi-usg",
+    name: "Reservasi USG Online",
+  },
 };
 
 export default function RootLayout({
@@ -59,6 +106,10 @@ export default function RootLayout({
   return (
     <html lang="id" className="scroll-smooth">
       <body className={poppins.className}>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(clinicJsonLd) }}
+        />
         {children}
       </body>
     </html>
