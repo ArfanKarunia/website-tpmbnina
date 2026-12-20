@@ -85,6 +85,12 @@ const clinicJsonLd = {
     addressCountry: "ID",
   },
   areaServed: ["Turen", "Kabupaten Malang", "Malang"],
+  openingHoursSpecification: {
+    "@type": "OpeningHoursSpecification",
+    dayOfWeek: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+    opens: "06:00",
+    closes: "20:00",
+  },
   sameAs: ["https://www.instagram.com/sobatbidan.nina"],
   medicalSpecialty: "Midwifery",
   availableService: [

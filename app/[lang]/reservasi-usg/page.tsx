@@ -251,6 +251,7 @@ export default function ReservasiUSGPublic() {
           <div className="w-14 h-14 md:w-16 md:h-16 bg-pink-100 rounded-2xl flex items-center justify-center mx-auto mb-3 md:mb-4 mt-6 md:mt-0"><Activity size={28} className="text-pink-600" /></div>
           <h1 className="text-xl md:text-2xl font-bold text-gray-800">Form Reservasi USG</h1>
           <p className="text-gray-500 text-xs md:text-sm mt-1 md:mt-2">Klinik TPMB Nina Rahayu</p>
+          <a href="/id/layanan/usg-kehamilan-turen" className="inline-block text-pink-600 hover:text-pink-700 text-xs md:text-sm font-bold mt-2 underline underline-offset-2">Lihat harga & jadwal USG lengkap</a>
         </div>
 
         {errorMsg && (

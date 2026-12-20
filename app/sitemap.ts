@@ -7,11 +7,18 @@ const BASE = "https://www.tpmbnina.com";
 const LANGS = ["id", "en"] as const;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const staticPages: MetadataRoute.Sitemap = LANGS.flatMap((lang) => [
-    { url: `${BASE}/${lang}`, changeFrequency: "weekly" as const, priority: 1 },
-    { url: `${BASE}/${lang}/reservasi-usg`, changeFrequency: "weekly" as const, priority: 0.9 },
-    { url: `${BASE}/${lang}/gallery`, changeFrequency: "monthly" as const, priority: 0.6 },
-  ]);
+  const staticPages: MetadataRoute.Sitemap = [
+    ...LANGS.flatMap((lang) => [
+      { url: `${BASE}/${lang}`, changeFrequency: "weekly" as const, priority: 1 },
+      { url: `${BASE}/${lang}/reservasi-usg`, changeFrequency: "weekly" as const, priority: 0.9 },
+      { url: `${BASE}/${lang}/gallery`, changeFrequency: "monthly" as const, priority: 0.6 },
+    ]),
+    {
+      url: `${BASE}/id/layanan/usg-kehamilan-turen`,
+      changeFrequency: "weekly" as const,
+      priority: 0.9,
+    },
+  ];
 
   // Artikel edukasi dari CMS — kalau Supabase tidak terjangkau saat build,
   // sitemap tetap terbit dengan halaman statis saja.
