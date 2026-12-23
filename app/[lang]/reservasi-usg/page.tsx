@@ -167,38 +167,23 @@ export default function ReservasiUSGPublic() {
       setNoAntrianFix(nextAntrian);
       setSuccess(true);
 
-      const sendTelegramNotif = async () => {
-        const TELEGRAM_TOKEN = "8446632244:AAG461X_q3poobfwH872tGm4299Zp8nwzd0";
-        const CHAT_ID = "-5155147505";
-        
-        let formattedPhone = newPatient.phone;
-        if (formattedPhone.startsWith('0')) {
-          formattedPhone = '62' + formattedPhone.substring(1);
-        }
-        const waLink = `https://wa.me/${formattedPhone}`;
-        
-        const refText = newPatient.kode_referensi ? `\n*Referensi:* ${newPatient.kode_referensi.toUpperCase()}` : '';
-        const message = `🚨 *PASIEN USG BARU MASUK* 🚨${refText}\n\n*Nama:* ${newPatient.patient_name}\n*Kontak:* [Chat WhatsApp Sekarang](${waLink})\n*Layanan:* ${newPatient.jenis_usg}\n*Jadwal:* ${new Date(newPatient.tanggal_reservasi).toLocaleDateString('id-ID')} (${newPatient.jam_reservasi})\n*No. Antrian:* ${nextAntrian}\n\n_Mohon staf bersiap di jam tersebut._`
-        
-        try {
-          await fetch(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              chat_id: CHAT_ID,
-              text: message,
-              parse_mode: "Markdown", 
-            }),
-          });
-          console.log("Notif Telegram berhasil terkirim!");
-        } catch (error) {
-          console.error("Gagal kirim Telegram:", error);
-        }
-      };
-
-      await sendTelegramNotif();
+      try {
+        await fetch("/api/reservasi-notif", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            nama: newPatient.patient_name,
+            phone: newPatient.phone,
+            jenis_usg: newPatient.jenis_usg,
+            tanggal_reservasi: newPatient.tanggal_reservasi,
+            jam_reservasi: newPatient.jam_reservasi,
+            no_antrian: nextAntrian,
+            kode_referensi: newPatient.kode_referensi || null,
+          }),
+        });
+      } catch (error) {
+        console.error("Gagal kirim notif reservasi:", error);
+      }
 
     } catch (err: any) {
       setErrorMsg(err.message || "Terjadi kesalahan sistem. Silakan coba lagi nanti.");
