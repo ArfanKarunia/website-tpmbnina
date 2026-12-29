@@ -10,6 +10,12 @@ import {
 import AddTransactionModal from "../AddTransactionModal";
 import ActionModal from "../ActionModal";
 import RekapHarianModal from "../RekapHarianModal";
+import {
+  classifyPmbExpense,
+  computeEnvelopes,
+  pmbEnvelopeKey,
+  type EnvelopeTransfer,
+} from "@/lib/envelope";
 
 interface FinancialSplit {
   id: string;
@@ -70,6 +76,51 @@ export default function KeuanganPage() {
 
   // FINANCIAL SPLITS STATE
   const [splits, setSplits] = useState<FinancialSplit[]>([]);
+
+  // AMPLOP STATE (log perpindahan + modal pindah sisa)
+  const [transfers, setTransfers] = useState<(EnvelopeTransfer & { id: string; created_at: string; note?: string | null })[]>([]);
+  const [transferTarget, setTransferTarget] = useState<{ key: string; label: string; sisa: number } | null>(null);
+  const [transferAmount, setTransferAmount] = useState("");
+  const [transferNote, setTransferNote] = useState("");
+  const [transferSaving, setTransferSaving] = useState(false);
+
+  const fetchTransfers = async () => {
+    const period = (startDate || today).substring(0, 7);
+    const { data, error } = await supabase
+      .from("envelope_transfers")
+      .select("id, created_at, from_envelope, to_envelope, amount, note")
+      .eq("scope", "pmb")
+      .eq("period", period)
+      .order("created_at", { ascending: false });
+    if (!error && data) setTransfers(data);
+  };
+
+  useEffect(() => { fetchTransfers(); }, [startDate]);
+
+  const handleTransfer = async () => {
+    if (!transferTarget) return;
+    const amount = Number(transferAmount.replace(/[^0-9]/g, ""));
+    if (!amount || amount <= 0 || amount > transferTarget.sisa) return;
+    setTransferSaving(true);
+    const { data: { user } } = await supabase.auth.getUser();
+    const { error } = await supabase.from("envelope_transfers").insert([{
+      scope: "pmb",
+      period: (startDate || today).substring(0, 7),
+      from_envelope: transferTarget.key,
+      to_envelope: "laba_bersih",
+      amount,
+      kind: "manual",
+      note: transferNote || null,
+      created_by: user?.id || null,
+    }]);
+    setTransferSaving(false);
+    if (!error) {
+      setTransferTarget(null);
+      setTransferAmount("");
+      setTransferNote("");
+      fetchTransfers();
+    }
+  };
 
   const fetchSplits = async () => {
     const { data, error } = await supabase
@@ -356,6 +407,7 @@ export default function KeuanganPage() {
                     <option value="Alat Kesehatan">Alat Kesehatan</option>
                     <option value="Operasional">Operasional</option>
                     <option value="Maintenance">Maintenance</option>
+                    <option value="Lainnya">Lainnya</option>
                  </select>
               </div>
 
@@ -440,56 +492,147 @@ export default function KeuanganPage() {
             </div>
           </div>
 
-          {/* SIMULASI ALOKASI DANA (FINANCIAL SPLITTER) */}
-          <div className="bg-white p-5 md:p-6 rounded-2xl border border-gray-100 shadow-sm space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-3">
-              <div>
-                <h2 className="text-base md:text-lg font-bold text-gray-800 flex items-center gap-2">
-                  <PieChart className="text-pink-500" size={20} />
-                  Simulasi Alokasi Dana (Berdasarkan Total Pemasukan Terfilter)
-                </h2>
-                <p className="text-gray-400 text-xs mt-0.5">
-                  Dihitung otomatis dari total pemasukan: <span className="font-bold text-green-600">{formatRupiah(stats.income)}</span>
-                </p>
-              </div>
-              <Link 
-                href="/dashboard/cms/pengaturan-keuangan"
-                className="text-xs font-semibold text-pink-600 hover:text-pink-700 hover:underline flex items-center gap-1 w-fit"
-              >
-                Kelola Persentase &rarr;
-              </Link>
-            </div>
+          {/* AMPLOP KEUANGAN BULAN INI */}
+          {(() => {
+            const periodIncome = transactions
+              .filter((t) => t.type === "in")
+              .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+            const classified = transactions
+              .filter((t) => t.type === "out")
+              .map((t) => ({ trx: t, ...classifyPmbExpense(t.category, t.description) }));
+            const unclassified = classified.filter((c) => !c.classified);
+            const result = computeEnvelopes({
+              income: periodIncome,
+              splits: splits.map((item) => ({
+                key: pmbEnvelopeKey(item.category_name),
+                label: item.category_name,
+                percentage: Number(item.percentage),
+              })),
+              expenses: classified.map((c) => ({
+                envelope: c.envelope,
+                amount: Number(c.trx.amount) || 0,
+              })),
+              transfers,
+              labaKey: "laba_bersih",
+            });
+            const labelOf = (key: string) =>
+              result.envelopes.find((e) => e.key === key)?.label || key;
+            return (
+              <div className="bg-white p-5 md:p-6 rounded-2xl border border-gray-100 shadow-sm space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-3">
+                  <div>
+                    <h2 className="text-base md:text-lg font-bold text-gray-800 flex items-center gap-2">
+                      <PieChart className="text-pink-500" size={20} />
+                      Perhitungan Keuangan PMB
+                    </h2>
+                    <p className="text-gray-400 text-xs mt-0.5">
+                      Jatah dari total pemasukan periode: <span className="font-bold text-green-600">{formatRupiah(periodIncome)}</span>.
+                      Pengeluaran memotong amplopnya sendiri; laba bersih hanya berkurang untuk menutup defisit.
+                    </p>
+                  </div>
+                  <Link
+                    href="/dashboard/cms/pengaturan-keuangan"
+                    className="text-xs font-semibold text-pink-600 hover:text-pink-700 hover:underline flex items-center gap-1 w-fit"
+                  >
+                    Kelola Persentase &rarr;
+                  </Link>
+                </div>
 
-            {splits.length === 0 ? (
-              <p className="text-xs text-gray-400 italic">Belum ada data pengaturan alokasi persentase.</p>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 md:gap-4">
-                {splits.map((item) => {
-                  const nominal = (stats.income * Number(item.percentage)) / 100;
-                  return (
-                    <div 
-                      key={item.id} 
-                      className="p-4 rounded-2xl border border-gray-100 bg-gray-50/60 hover:bg-gray-50 transition-colors flex flex-col justify-between"
-                    >
-                      <div className="flex items-start justify-between gap-2 mb-2">
-                        <span className="text-xs font-bold text-gray-700 line-clamp-1">
-                          {item.category_name}
+                {splits.length === 0 ? (
+                  <p className="text-xs text-gray-400 italic">Belum ada data pengaturan alokasi persentase.</p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 md:gap-4">
+                    {result.envelopes.map((env) => {
+                      const isLaba = env.key === "laba_bersih";
+                      const usedPct = env.jatah > 0 ? Math.min(100, (env.keluar / env.jatah) * 100) : 0;
+                      return (
+                        <div
+                          key={env.key}
+                          className={`p-4 rounded-2xl border flex flex-col justify-between gap-2 ${
+                            isLaba
+                              ? "border-green-200 bg-green-50/70"
+                              : "border-gray-100 bg-gray-50/60"
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-xs font-bold text-gray-700 line-clamp-1">{env.label}</span>
+                            <span className="text-xs font-extrabold text-pink-600 bg-pink-50 px-2 py-0.5 rounded-full border border-pink-100 shrink-0">
+                              {env.percentage}%
+                            </span>
+                          </div>
+                          <div className="space-y-1 text-xs text-gray-500">
+                            <div className="flex justify-between"><span>Jatah</span><span className="font-semibold text-gray-700">{formatRupiah(env.jatah)}</span></div>
+                            <div className="flex justify-between"><span>Keluar</span><span className="font-semibold text-red-500">{formatRupiah(env.keluar)}</span></div>
+                            {env.transferMasuk > 0 && (
+                              <div className="flex justify-between"><span>Pindahan masuk</span><span className="font-semibold text-green-600">+{formatRupiah(env.transferMasuk)}</span></div>
+                            )}
+                            {env.transferKeluar > 0 && (
+                              <div className="flex justify-between"><span>Dipindah ke laba</span><span className="font-semibold text-gray-700">-{formatRupiah(env.transferKeluar)}</span></div>
+                            )}
+                            {env.defisit > 0 && (
+                              <div className="flex justify-between text-red-600 font-semibold"><span>Defisit ditutup laba</span><span>{formatRupiah(env.defisit)}</span></div>
+                            )}
+                            {isLaba && result.totalDefisit > 0 && (
+                              <div className="flex justify-between text-red-600 font-semibold"><span>Tutup defisit pos lain</span><span>-{formatRupiah(result.totalDefisit)}</span></div>
+                            )}
+                          </div>
+                          <div className="h-1.5 rounded-full bg-gray-200 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-500 ${env.defisit > 0 ? "bg-red-500" : "bg-pink-500"}`}
+                              style={{ width: `${usedPct}%` }}
+                            />
+                          </div>
+                          <div className="flex items-end justify-between gap-2">
+                            <div>
+                              <p className="text-[10px] font-bold text-gray-400 uppercase">{isLaba ? "Laba Bersih Akhir" : "Sisa"}</p>
+                              <p className={`text-base md:text-lg font-extrabold ${isLaba ? "text-green-700" : "text-gray-900"}`}>
+                                {formatRupiah(isLaba ? result.labaAkhir : env.sisa)}
+                              </p>
+                            </div>
+                            {!isLaba && env.sisa > 0 && (
+                              <button
+                                onClick={() => {
+                                  setTransferTarget({ key: env.key, label: env.label, sisa: env.sisa });
+                                  setTransferAmount(String(env.sisa));
+                                }}
+                                className="text-[11px] font-bold text-white bg-green-600 hover:bg-green-700 px-3 py-1.5 rounded-lg transition-colors shrink-0"
+                              >
+                                Pindah ke Laba
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {unclassified.length > 0 && (
+                  <p className="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
+                    {unclassified.length} pengeluaran belum terklasifikasi (masuk overhead):{" "}
+                    {unclassified.slice(0, 3).map((c) => c.trx.description).join(", ")}
+                    {unclassified.length > 3 ? ", …" : ""}. Perbaiki kategori/keterangan agar masuk amplop yang benar.
+                  </p>
+                )}
+
+                {transfers.length > 0 && (
+                  <div className="border-t border-gray-100 pt-3 space-y-1.5">
+                    <p className="text-xs font-bold text-gray-600 uppercase tracking-wider">Log Perpindahan Amplop</p>
+                    {transfers.map((t) => (
+                      <div key={t.id} className="flex flex-wrap justify-between gap-2 text-xs text-gray-600">
+                        <span>
+                          {new Date(t.created_at).toLocaleDateString("id-ID", { day: "numeric", month: "short", timeZone: "Asia/Jakarta" })} —{" "}
+                          {labelOf(t.from_envelope)} &rarr; {labelOf(t.to_envelope)}
+                          {t.note ? ` (${t.note})` : ""}
                         </span>
-                        <span className="text-xs font-extrabold text-pink-600 bg-pink-50 px-2 py-0.5 rounded-full border border-pink-100 shrink-0">
-                          {item.percentage}%
-                        </span>
+                        <span className="font-bold text-gray-800">{formatRupiah(Number(t.amount))}</span>
                       </div>
-                      <div>
-                        <p className="text-base md:text-lg font-extrabold text-gray-900">
-                          {formatRupiah(nominal)}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
+                    ))}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            );
+          })()}
         </div>
       )}
 
@@ -573,6 +716,58 @@ export default function KeuanganPage() {
         transactions={transactions} 
         userRole={userRole} 
       />
+
+
+      {/* MODAL PINDAH SISA AMPLOP KE LABA BERSIH */}
+      {transferTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl shadow-xl w-full max-w-md p-6 space-y-4">
+            <div>
+              <h3 className="text-lg font-bold text-gray-800">Pindah Sisa ke Laba Bersih</h3>
+              <p className="text-xs text-gray-500 mt-1">
+                Dari amplop <span className="font-bold">{transferTarget.label}</span> (sisa {formatRupiah(transferTarget.sisa)}).
+                Perpindahan tercatat permanen di log.
+              </p>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Nominal (Rp)</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={transferAmount}
+                onChange={(e) => setTransferAmount(e.target.value.replace(/[^0-9]/g, ""))}
+                className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 outline-none text-sm font-bold"
+              />
+              <p className="text-xs text-gray-400 mt-1">{formatRupiah(Number(transferAmount) || 0)}</p>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Catatan (opsional)</label>
+              <input
+                type="text"
+                value={transferNote}
+                onChange={(e) => setTransferNote(e.target.value)}
+                placeholder="mis. sisa akhir bulan"
+                className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 outline-none text-sm"
+              />
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => setTransferTarget(null)}
+                className="flex-1 px-4 py-2.5 rounded-xl border border-gray-200 text-gray-600 font-bold text-sm hover:bg-gray-50 transition-colors"
+              >
+                Batal
+              </button>
+              <button
+                onClick={handleTransfer}
+                disabled={transferSaving || !Number(transferAmount) || Number(transferAmount) > transferTarget.sisa}
+                className="flex-1 px-4 py-2.5 rounded-xl bg-green-600 hover:bg-green-700 disabled:opacity-40 text-white font-bold text-sm transition-colors"
+              >
+                {transferSaving ? "Menyimpan..." : "Pindahkan"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <AddTransactionModal isOpen={isModalOpen} onClose={() => { setIsModalOpen(false); fetchTransactions(); }} transactionToEdit={editingTransaction} />
       <ActionModal isOpen={isActionModalOpen} onClose={handleCloseActionModal} onConfirm={executeAction} type={modalType} title={modalType === "delete" ? "Hapus Transaksi?" : "Berhasil!"} description={modalType === "delete" ? `Apakah Anda yakin ingin menghapus data "${deleteTarget?.name}"?` : "Data transaksi berhasil dihapus."} confirmText={modalType === "delete" ? "Hapus Sekarang" : "Tutup"} />
