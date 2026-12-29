@@ -1,112 +1,233 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@/app/utils/supabase/client";
-import { 
-  DollarSign, PieChart, Activity, Stethoscope, Wallet, Users, 
-  Banknote, Calendar, ArrowLeft, BarChart3, Link as LinkIcon
+import {
+  DollarSign, PieChart, Activity, Wallet, Calendar, ArrowLeft,
+  BarChart3, Plus, Trash2, Lock,
 } from "lucide-react";
 import Link from "next/link";
+import {
+  computeEnvelopes,
+  USG_SPLITS,
+  USG_LOCKED,
+  type EnvelopeTransfer,
+} from "@/lib/envelope";
+
+interface UsgExpense {
+  id: string;
+  date: string;
+  envelope: string;
+  description: string;
+  amount: number;
+}
+
+const ENVELOPE_STYLE: Record<string, { border: string; badge: string }> = {
+  cicilan: { border: "border-t-red-500", badge: "bg-red-100 text-red-700" },
+  operasional: { border: "border-t-orange-500", badge: "bg-orange-100 text-orange-700" },
+  laba: { border: "border-t-green-500", badge: "bg-green-100 text-green-700" },
+  dokter: { border: "border-t-blue-500", badge: "bg-blue-100 text-blue-700" },
+  karyawan: { border: "border-t-purple-500", badge: "bg-purple-100 text-purple-700" },
+};
 
 export default function KeuanganUSGPage() {
   const supabase = createClient();
-  
-  // State untuk filter bulan (Default: Bulan Ini)
-  const [selectedMonth, setSelectedMonth] = useState(new Date().toISOString().substring(0, 7));
-  const [loading, setLoading] = useState(true);
 
-  // State Data Keuangan
+  const [selectedMonth, setSelectedMonth] = useState(
+    new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" }).substring(0, 7)
+  );
+  const [loading, setLoading] = useState(true);
+  const [userRole, setUserRole] = useState<string | null>(null);
+
   const [totalPendapatan, setTotalPendapatan] = useState(0);
   const [totalPasien, setTotalPasien] = useState(0);
   const [rekapMingguan, setRekapMingguan] = useState({ m1: 0, m2: 0, m3: 0, m4: 0 });
-  const [rekapKader, setRekapKader] = useState<Record<string, { jumlah: number; nominal: number }>>({}); 
+  const [expenses, setExpenses] = useState<UsgExpense[]>([]);
+  const [transfers, setTransfers] = useState<
+    (EnvelopeTransfer & { id: string; created_at: string; note?: string | null })[]
+  >([]);
 
-  // --- LOGIKA FETCH DATA DARI SUPABASE ---
+  // Form pengeluaran
+  const [expDate, setExpDate] = useState(
+    new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" })
+  );
+  const [expEnvelope, setExpEnvelope] = useState("operasional");
+  const [expDesc, setExpDesc] = useState("");
+  const [expAmount, setExpAmount] = useState("");
+  const [expSaving, setExpSaving] = useState(false);
+
+  // Modal pindah sisa
+  const [transferTarget, setTransferTarget] = useState<{
+    key: string; label: string; sisa: number; destinations: { key: string; label: string }[];
+  } | null>(null);
+  const [transferDest, setTransferDest] = useState("");
+  const [transferAmount, setTransferAmount] = useState("");
+  const [transferNote, setTransferNote] = useState("");
+  const [transferSaving, setTransferSaving] = useState(false);
+
   useEffect(() => {
-    const fetchKeuangan = async () => {
-      setLoading(true);
-      
-      const year = parseInt(selectedMonth.split("-")[0]);
-      const month = parseInt(selectedMonth.split("-")[1]);
-      const startDate = `${year}-${String(month).padStart(2, '0')}-01`;
-      const lastDay = new Date(year, month, 0).getDate();
-      const endDate = `${year}-${String(month).padStart(2, '0')}-${lastDay}`;
-
-      const { data, error } = await supabase
-        .from("usg_reservations")
-        .select("harga, tanggal_reservasi, kode_referensi")
-        .gte("tanggal_reservasi", startDate)
-        .lte("tanggal_reservasi", endDate)
-        .eq("status", "selesai");
-
-      if (!error && data) {
-        let total = 0;
-        let m1 = 0, m2 = 0, m3 = 0, m4 = 0;
-        const tempRekapKader: Record<string, { jumlah: number; nominal: number }> = {};
-
-        data.forEach(p => {
-          total += p.harga;
-          const day = parseInt(p.tanggal_reservasi.split("-")[2]); 
-
-          // Pisahkan ke minggu 1 - 4
-          if (day <= 7) m1 += p.harga;
-          else if (day <= 14) m2 += p.harga;
-          else if (day <= 21) m3 += p.harga;
-          else m4 += p.harga;
-
-          // Logika Hitung Referensi Kader
-          if (p.kode_referensi) {
-            const kode = p.kode_referensi.toUpperCase();
-            if (!tempRekapKader[kode]) tempRekapKader[kode] = { jumlah: 0, nominal: 0 };
-            tempRekapKader[kode].jumlah += 1;
-            tempRekapKader[kode].nominal += p.harga; // Tetap disimpan kalau sewaktu-waktu butuh data omzet
-          }
-        });
-
-        setTotalPendapatan(total);
-        setTotalPasien(data.length);
-        setRekapMingguan({ m1, m2, m3, m4 });
-        setRekapKader(tempRekapKader);
+    const fetchRole = async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        const { data } = await supabase
+          .from("profiles").select("role").eq("id", user.id).single();
+        if (data) setUserRole(data.role);
       }
-      
-      setLoading(false);
     };
+    fetchRole();
+  }, [supabase]);
 
-    fetchKeuangan();
+  const fetchKeuangan = useCallback(async () => {
+    setLoading(true);
+    const year = parseInt(selectedMonth.split("-")[0]);
+    const month = parseInt(selectedMonth.split("-")[1]);
+    const startDate = `${year}-${String(month).padStart(2, "0")}-01`;
+    const lastDay = new Date(year, month, 0).getDate();
+    const endDate = `${year}-${String(month).padStart(2, "0")}-${lastDay}`;
+
+    const { data, error } = await supabase
+      .from("usg_reservations")
+      .select("harga, tanggal_reservasi")
+      .gte("tanggal_reservasi", startDate)
+      .lte("tanggal_reservasi", endDate)
+      .eq("status", "selesai");
+
+    if (!error && data) {
+      let total = 0;
+      let m1 = 0, m2 = 0, m3 = 0, m4 = 0;
+      data.forEach((p) => {
+        total += p.harga;
+        const day = parseInt(p.tanggal_reservasi.split("-")[2]);
+        if (day <= 7) m1 += p.harga;
+        else if (day <= 14) m2 += p.harga;
+        else if (day <= 21) m3 += p.harga;
+        else m4 += p.harga;
+      });
+      setTotalPendapatan(total);
+      setTotalPasien(data.length);
+      setRekapMingguan({ m1, m2, m3, m4 });
+    }
+
+    const { data: expData } = await supabase
+      .from("usg_expenses")
+      .select("id, date, envelope, description, amount")
+      .gte("date", startDate)
+      .lte("date", endDate)
+      .order("date", { ascending: false });
+    setExpenses(expData || []);
+
+    const { data: trData } = await supabase
+      .from("envelope_transfers")
+      .select("id, created_at, from_envelope, to_envelope, amount, note")
+      .eq("scope", "usg")
+      .eq("period", selectedMonth)
+      .order("created_at", { ascending: false });
+    setTransfers(trData || []);
+
+    setLoading(false);
   }, [selectedMonth, supabase]);
 
-  // --- LOGIKA PEMBAGIAN KEUANGAN (SPLITTING) BERDASARKAN EXCEL ---
-  const splits = {
-    dokter: totalPendapatan * 0.175,      // Gaji Dokter: 17.5%
-    operasional: totalPendapatan * 0.20,  // Operasional USG: 20%
-    cicilan: totalPendapatan * 0.40,      // Cicilan USG: 40%
-    karyawan: totalPendapatan * 0.05,     // Karyawan: 5%
-    profit: totalPendapatan * 0.175,      // Profit Bidan Nina: 17.5%
+  useEffect(() => { fetchKeuangan(); }, [fetchKeuangan]);
+
+  const result = computeEnvelopes({
+    income: totalPendapatan,
+    splits: USG_SPLITS,
+    expenses: expenses.map((e) => ({ envelope: e.envelope, amount: Number(e.amount) || 0 })),
+    transfers,
+    labaKey: "laba",
+  });
+  const labelOf = (key: string) =>
+    USG_SPLITS.find((s) => s.key === key)?.label || key;
+
+  const handleAddExpense = async () => {
+    const amount = Number(expAmount.replace(/[^0-9]/g, ""));
+    if (!expDesc.trim() || !amount || amount <= 0) return;
+    setExpSaving(true);
+    const { data: { user } } = await supabase.auth.getUser();
+    const { error } = await supabase.from("usg_expenses").insert([{
+      date: expDate,
+      envelope: expEnvelope,
+      description: expDesc.trim(),
+      amount,
+      created_by: user?.id || null,
+    }]);
+    setExpSaving(false);
+    if (!error) {
+      setExpDesc("");
+      setExpAmount("");
+      fetchKeuangan();
+    }
   };
 
-  const formatRupiah = (angka: number) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 0 }).format(angka);
+  const handleDeleteExpense = async (id: string) => {
+    const { error } = await supabase.from("usg_expenses").delete().eq("id", id);
+    if (!error) fetchKeuangan();
+  };
+
+  const openTransfer = (key: string, label: string, sisa: number) => {
+    const destinations =
+      key === "operasional"
+        ? [
+            { key: "laba", label: "Laba Bersih" },
+            { key: "cicilan", label: "Biaya Belanja Awal" },
+          ]
+        : [{ key: "cicilan", label: "Biaya Belanja Awal" }];
+    setTransferTarget({ key, label, sisa, destinations });
+    setTransferDest(destinations[0].key);
+    setTransferAmount(String(sisa));
+  };
+
+  const handleTransfer = async () => {
+    if (!transferTarget) return;
+    const amount = Number(transferAmount.replace(/[^0-9]/g, ""));
+    if (!amount || amount <= 0 || amount > transferTarget.sisa) return;
+    setTransferSaving(true);
+    const { data: { user } } = await supabase.auth.getUser();
+    const { error } = await supabase.from("envelope_transfers").insert([{
+      scope: "usg",
+      period: selectedMonth,
+      from_envelope: transferTarget.key,
+      to_envelope: transferDest,
+      amount,
+      kind: "manual",
+      note: transferNote || null,
+      created_by: user?.id || null,
+    }]);
+    setTransferSaving(false);
+    if (!error) {
+      setTransferTarget(null);
+      setTransferAmount("");
+      setTransferNote("");
+      fetchKeuangan();
+    }
+  };
+
+  const formatRupiah = (angka: number) =>
+    new Intl.NumberFormat("id-ID", {
+      style: "currency", currency: "IDR", minimumFractionDigits: 0,
+    }).format(angka);
+
+  const isOwner = userRole === "owner";
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500 max-w-7xl mx-auto">
-      
       {/* HEADER & FILTER BULAN */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
         <div>
           <div className="flex items-center gap-2 mb-1">
-             <Link href="/dashboard" className="text-gray-400 hover:text-gray-600"><ArrowLeft size={20}/></Link>
-             <h1 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
-                <Wallet className="text-pink-500" /> Manajemen Keuangan USG
-             </h1>
+            <Link href="/dashboard" className="text-gray-400 hover:text-gray-600"><ArrowLeft size={20} /></Link>
+            <h1 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
+              <Wallet className="text-pink-500" /> Manajemen Keuangan USG
+            </h1>
           </div>
-          <p className="text-gray-500 text-sm ml-7">Sistem perhitungan bagi hasil dan laba kotor khusus Owner.</p>
+          <p className="text-gray-500 text-sm ml-7">Perhitungan bagi hasil, pengeluaran, dan sisa tiap pos khusus Owner.</p>
         </div>
-        
         <div className="flex items-center gap-3">
           <label className="text-sm font-bold text-gray-600 flex items-center gap-2">
             <Calendar size={18} /> Pilih Bulan:
           </label>
-          <input 
-            type="month" 
+          <input
+            type="month"
             value={selectedMonth}
             onChange={(e) => setSelectedMonth(e.target.value)}
             className="px-4 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-pink-500 font-bold text-pink-600 bg-pink-50"
@@ -135,65 +256,182 @@ export default function KeuanganUSGPage() {
                   Dari total <b>{totalPasien}</b> pasien selesai bulan ini
                 </p>
               </div>
+              <div className="bg-white/15 rounded-2xl px-5 py-4 backdrop-blur-sm">
+                <p className="text-pink-100 text-xs font-bold uppercase tracking-wider">Laba Bersih Akhir</p>
+                <p className="text-2xl md:text-3xl font-black">{formatRupiah(result.labaAkhir)}</p>
+              </div>
             </div>
           </div>
 
-          {/* GRID PEMBAGIAN DANA (SPLIT) - RAHASIA OWNER */}
+          {/* AMPLOP DISTRIBUSI BAGI HASIL */}
           <h3 className="text-xl font-bold text-gray-800 mt-10 mb-4 flex items-center gap-2">
             <Activity size={24} className="text-blue-500" /> Distribusi Bagi Hasil
           </h3>
-          
+
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {/* 1. Biaya Belanja Awal (40%) */}
-            <div className="bg-white p-6 rounded-2xl border-t-4 border-t-red-500 shadow-sm hover:shadow-md transition-all">
-              <div className="flex justify-between items-start mb-4">
-                <div className="p-3 bg-red-50 text-red-600 rounded-xl"><Activity size={24} /></div>
-                <span className="text-xs font-bold px-2 py-1 bg-red-100 text-red-700 rounded-full">40%</span>
-              </div>
-              <p className="text-gray-500 text-sm font-medium">Biaya Belanja Awal</p>
-              <h4 className="text-2xl font-black text-gray-900 mt-1">{formatRupiah(splits.cicilan)}</h4>
-            </div>
+            {result.envelopes.map((env) => {
+              const style = ENVELOPE_STYLE[env.key] || ENVELOPE_STYLE.operasional;
+              const locked = (USG_LOCKED as string[]).includes(env.key);
+              const isLaba = env.key === "laba";
+              const canTransfer =
+                isOwner && !locked && env.sisa > 0 &&
+                (env.key === "operasional" || env.key === "laba");
+              const usedPct = env.jatah > 0 ? Math.min(100, (env.keluar / env.jatah) * 100) : 0;
+              return (
+                <div
+                  key={env.key}
+                  className={`bg-white p-6 rounded-2xl border-t-4 ${style.border} shadow-sm hover:shadow-md transition-all flex flex-col gap-3`}
+                >
+                  <div className="flex justify-between items-start">
+                    <p className="text-gray-700 font-bold flex items-center gap-1.5">
+                      {env.label}
+                      {locked && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">
+                          <Lock size={10} /> Terkunci
+                        </span>
+                      )}
+                    </p>
+                    <span className={`text-xs font-bold px-2 py-1 rounded-full ${style.badge}`}>
+                      {env.percentage}%
+                    </span>
+                  </div>
+                  <div className="space-y-1 text-xs text-gray-500">
+                    <div className="flex justify-between"><span>Jatah</span><span className="font-semibold text-gray-700">{formatRupiah(env.jatah)}</span></div>
+                    <div className="flex justify-between"><span>Keluar</span><span className="font-semibold text-red-500">{formatRupiah(env.keluar)}</span></div>
+                    {env.transferMasuk > 0 && (
+                      <div className="flex justify-between"><span>Pindahan masuk</span><span className="font-semibold text-green-600">+{formatRupiah(env.transferMasuk)}</span></div>
+                    )}
+                    {env.transferKeluar > 0 && (
+                      <div className="flex justify-between"><span>Dipindah keluar</span><span className="font-semibold text-gray-700">-{formatRupiah(env.transferKeluar)}</span></div>
+                    )}
+                    {env.defisit > 0 && (
+                      <div className="flex justify-between text-red-600 font-semibold"><span>Defisit ditutup laba</span><span>{formatRupiah(env.defisit)}</span></div>
+                    )}
+                    {isLaba && result.totalDefisit > 0 && (
+                      <div className="flex justify-between text-red-600 font-semibold"><span>Tutup defisit pos lain</span><span>-{formatRupiah(result.totalDefisit)}</span></div>
+                    )}
+                  </div>
+                  <div className="h-1.5 rounded-full bg-gray-200 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${env.defisit > 0 ? "bg-red-500" : "bg-pink-500"}`}
+                      style={{ width: `${usedPct}%` }}
+                    />
+                  </div>
+                  <div className="flex items-end justify-between gap-2 mt-auto">
+                    <div>
+                      <p className="text-[10px] font-bold text-gray-400 uppercase">{isLaba ? "Laba Bersih Akhir" : "Sisa"}</p>
+                      <p className={`text-xl font-black ${isLaba ? "text-green-600" : "text-gray-900"}`}>
+                        {formatRupiah(isLaba ? result.labaAkhir : env.sisa)}
+                      </p>
+                    </div>
+                    {canTransfer && (
+                      <button
+                        onClick={() => openTransfer(env.key, env.label, isLaba ? result.labaAkhir : env.sisa)}
+                        className="text-[11px] font-bold text-white bg-green-600 hover:bg-green-700 px-3 py-1.5 rounded-lg transition-colors shrink-0"
+                      >
+                        Pindah Sisa
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
 
-            {/* 2. Operasional (20%) */}
-            <div className="bg-white p-6 rounded-2xl border-t-4 border-t-orange-500 shadow-sm hover:shadow-md transition-all">
-              <div className="flex justify-between items-start mb-4">
-                <div className="p-3 bg-orange-50 text-orange-600 rounded-xl"><Wallet size={24} /></div>
-                <span className="text-xs font-bold px-2 py-1 bg-orange-100 text-orange-700 rounded-full">20%</span>
-              </div>
-              <p className="text-gray-500 text-sm font-medium">Operasional USG</p>
-              <h4 className="text-2xl font-black text-gray-900 mt-1">{formatRupiah(splits.operasional)}</h4>
-            </div>
+          {/* CATAT PENGELUARAN USG */}
+          <div className="bg-white rounded-3xl border border-gray-100 shadow-sm p-6 mt-10 space-y-4">
+            <h3 className="text-lg font-bold text-gray-800 flex items-center gap-2">
+              <Wallet size={20} className="text-pink-500" /> Pengeluaran USG Bulan Ini
+            </h3>
 
-            {/* 3. Profit PMB Nina (17.5%) */}
-            <div className="bg-white p-6 rounded-2xl border-t-4 border-t-green-500 shadow-sm hover:shadow-md transition-all relative overflow-hidden">
-              <div className="absolute right-0 bottom-0 p-4 opacity-5"><Banknote size={80}/></div>
-              <div className="flex justify-between items-start mb-4 relative z-10">
-                <div className="p-3 bg-green-50 text-green-600 rounded-xl"><Banknote size={24} /></div>
-                <span className="text-xs font-bold px-2 py-1 bg-green-100 text-green-700 rounded-full">17.5%</span>
+            {isOwner && (
+              <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+                <input
+                  type="date"
+                  value={expDate}
+                  onChange={(e) => setExpDate(e.target.value)}
+                  className="px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl outline-none text-sm focus:ring-2 focus:ring-pink-500"
+                />
+                <select
+                  value={expEnvelope}
+                  onChange={(e) => setExpEnvelope(e.target.value)}
+                  className="px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl outline-none text-sm focus:ring-2 focus:ring-pink-500"
+                >
+                  {USG_SPLITS.map((s) => (
+                    <option key={s.key} value={s.key}>{s.label}</option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={expDesc}
+                  onChange={(e) => setExpDesc(e.target.value)}
+                  placeholder="Keterangan, mis. kertas USG"
+                  className="md:col-span-2 px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl outline-none text-sm focus:ring-2 focus:ring-pink-500"
+                />
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={expAmount}
+                    onChange={(e) => setExpAmount(e.target.value.replace(/[^0-9]/g, ""))}
+                    placeholder="Nominal"
+                    className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl outline-none text-sm font-bold focus:ring-2 focus:ring-pink-500"
+                  />
+                  <button
+                    onClick={handleAddExpense}
+                    disabled={expSaving || !expDesc.trim() || !Number(expAmount)}
+                    className="shrink-0 inline-flex items-center gap-1 bg-pink-600 hover:bg-pink-700 disabled:opacity-40 text-white font-bold text-sm px-4 rounded-xl transition-colors"
+                  >
+                    <Plus size={16} /> Catat
+                  </button>
+                </div>
               </div>
-              <p className="text-gray-500 text-sm font-medium relative z-10">Laba Bersih / Profit Bidan</p>
-              <h4 className="text-2xl font-black text-green-600 mt-1 relative z-10">{formatRupiah(splits.profit)}</h4>
-            </div>
+            )}
 
-            {/* 4. Gaji Dokter (17.5%) */}
-            <div className="bg-white p-6 rounded-2xl border-t-4 border-t-blue-500 shadow-sm hover:shadow-md transition-all">
-              <div className="flex justify-between items-start mb-4">
-                <div className="p-3 bg-blue-50 text-blue-600 rounded-xl"><Stethoscope size={24} /></div>
-                <span className="text-xs font-bold px-2 py-1 bg-blue-100 text-blue-700 rounded-full">17.5%</span>
+            {expenses.length === 0 ? (
+              <p className="text-sm text-gray-400 italic">Belum ada pengeluaran USG tercatat bulan ini.</p>
+            ) : (
+              <div className="divide-y divide-gray-100">
+                {expenses.map((e) => (
+                  <div key={e.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-gray-800 truncate">{e.description}</p>
+                      <p className="text-xs text-gray-400">
+                        {new Date(e.date).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}
+                        {" • "}{labelOf(e.envelope)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-black text-red-500">-{formatRupiah(Number(e.amount))}</span>
+                      {isOwner && (
+                        <button
+                          onClick={() => handleDeleteExpense(e.id)}
+                          className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
-              <p className="text-gray-500 text-sm font-medium">Gaji Dokter (SpOG)</p>
-              <h4 className="text-2xl font-black text-gray-900 mt-1">{formatRupiah(splits.dokter)}</h4>
-            </div>
+            )}
 
-            {/* 5. Gaji Karyawan (5%) */}
-            <div className="bg-white p-6 rounded-2xl border-t-4 border-t-purple-500 shadow-sm hover:shadow-md transition-all">
-              <div className="flex justify-between items-start mb-4">
-                <div className="p-3 bg-purple-50 text-purple-600 rounded-xl"><Users size={24} /></div>
-                <span className="text-xs font-bold px-2 py-1 bg-purple-100 text-purple-700 rounded-full">5%</span>
+            {transfers.length > 0 && (
+              <div className="border-t border-gray-100 pt-3 space-y-1.5">
+                <p className="text-xs font-bold text-gray-600 uppercase tracking-wider">Log Perpindahan Amplop USG</p>
+                {transfers.map((t) => (
+                  <div key={t.id} className="flex flex-wrap justify-between gap-2 text-xs text-gray-600">
+                    <span>
+                      {new Date(t.created_at).toLocaleDateString("id-ID", { day: "numeric", month: "short", timeZone: "Asia/Jakarta" })} —{" "}
+                      {labelOf(t.from_envelope)} &rarr; {labelOf(t.to_envelope)}
+                      {t.note ? ` (${t.note})` : ""}
+                    </span>
+                    <span className="font-bold text-gray-800">{formatRupiah(Number(t.amount))}</span>
+                  </div>
+                ))}
               </div>
-              <p className="text-gray-500 text-sm font-medium">Fee Karyawan</p>
-              <h4 className="text-2xl font-black text-gray-900 mt-1">{formatRupiah(splits.karyawan)}</h4>
-            </div>
+            )}
           </div>
 
           {/* REKAP MINGGU 1 - 4 */}
@@ -202,72 +440,83 @@ export default function KeuanganUSGPage() {
               <BarChart3 size={20} className="text-gray-400" /> Detail Pemasukan per Minggu
             </h3>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm text-center">
-                  <p className="text-xs font-bold text-gray-500 mb-2">Minggu 1</p>
-                  <h4 className="text-lg font-black text-gray-800">{formatRupiah(rekapMingguan.m1)}</h4>
-              </div>
-              <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm text-center">
-                  <p className="text-xs font-bold text-gray-500 mb-2">Minggu 2</p>
-                  <h4 className="text-lg font-black text-gray-800">{formatRupiah(rekapMingguan.m2)}</h4>
-              </div>
-              <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm text-center">
-                  <p className="text-xs font-bold text-gray-500 mb-2">Minggu 3</p>
-                  <h4 className="text-lg font-black text-gray-800">{formatRupiah(rekapMingguan.m3)}</h4>
-              </div>
-              <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm text-center">
-                  <p className="text-xs font-bold text-gray-500 mb-2">Minggu 4</p>
-                  <h4 className="text-lg font-black text-gray-800">{formatRupiah(rekapMingguan.m4)}</h4>
-              </div>
+              {[
+                { label: "Minggu 1", value: rekapMingguan.m1 },
+                { label: "Minggu 2", value: rekapMingguan.m2 },
+                { label: "Minggu 3", value: rekapMingguan.m3 },
+                { label: "Minggu 4", value: rekapMingguan.m4 },
+              ].map((w) => (
+                <div key={w.label} className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm text-center">
+                  <p className="text-xs font-bold text-gray-500 mb-2">{w.label}</p>
+                  <h4 className="text-lg font-black text-gray-800">{formatRupiah(w.value)}</h4>
+                </div>
+              ))}
             </div>
           </div>
-
-          {/* 🔥 REKAP KINERJA KADER/RUJUKAN */}
-          <div className="bg-white rounded-3xl border border-gray-100 shadow-sm overflow-hidden mt-10">
-            <div className="p-6 border-b border-gray-100 bg-gray-50/50">
-              <h3 className="text-lg font-bold text-gray-800 flex items-center gap-2">
-                <LinkIcon className="text-blue-500" size={20} /> Rekapitulasi Komisi Kader (Bulan Ini)
-              </h3>
-              <p className="text-xs text-gray-500 mt-1">Laporan jumlah pasien selesai dan perhitungan komisi <b>(Rp 10.000 / pasien)</b> untuk masing-masing kode kader.</p>
-            </div>
-            
-            {Object.keys(rekapKader).length > 0 ? (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left">
-                  <thead>
-                    <tr className="bg-gray-50 text-gray-500 text-xs uppercase tracking-wider">
-                      <th className="p-4 pl-6 font-bold">Kode Referensi</th>
-                      <th className="p-4 text-center font-bold">Jumlah Pasien Selesai</th>
-                      <th className="p-4 pr-6 text-right font-bold">Total Komisi Kader</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {Object.entries(rekapKader)
-                      .sort((a, b) => b[1].jumlah - a[1].jumlah) // Urutkan dari pasien terbanyak
-                      .map(([kode, data]) => {
-                        const totalKomisi = data.jumlah * 10000; // 🔥 Hitung komisi otomatis Rp 10.000
-                        return (
-                          <tr key={kode} className="hover:bg-blue-50/50 transition-colors">
-                            <td className="p-4 pl-6 font-black text-blue-600">{kode}</td>
-                            <td className="p-4 text-center font-bold text-gray-700">{data.jumlah} Orang</td>
-                            {/* Menampilkan total komisi warna hijau */}
-                            <td className="p-4 pr-6 text-right font-black text-green-600">{formatRupiah(totalKomisi)}</td>
-                          </tr>
-                        );
-                      })}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="p-10 text-center text-gray-400">
-                <Users size={32} className="mx-auto mb-2 opacity-20" />
-                <p className="italic">Belum ada pasien yang menggunakan kode rujukan bulan ini.</p>
-              </div>
-            )}
-          </div>
-
         </>
       )}
 
+      {/* MODAL PINDAH SISA AMPLOP USG */}
+      {transferTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl shadow-xl w-full max-w-md p-6 space-y-4">
+            <div>
+              <h3 className="text-lg font-bold text-gray-800">Pindah Sisa {transferTarget.label}</h3>
+              <p className="text-xs text-gray-500 mt-1">
+                Sisa tersedia {formatRupiah(transferTarget.sisa)}. Perpindahan tercatat permanen di log.
+              </p>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Tujuan</label>
+              <select
+                value={transferDest}
+                onChange={(e) => setTransferDest(e.target.value)}
+                className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl outline-none text-sm focus:ring-2 focus:ring-green-500"
+              >
+                {transferTarget.destinations.map((d) => (
+                  <option key={d.key} value={d.key}>{d.label}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Nominal (Rp)</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={transferAmount}
+                onChange={(e) => setTransferAmount(e.target.value.replace(/[^0-9]/g, ""))}
+                className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl outline-none text-sm font-bold focus:ring-2 focus:ring-green-500"
+              />
+              <p className="text-xs text-gray-400 mt-1">{formatRupiah(Number(transferAmount) || 0)}</p>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Catatan (opsional)</label>
+              <input
+                type="text"
+                value={transferNote}
+                onChange={(e) => setTransferNote(e.target.value)}
+                placeholder="mis. tambah cicilan mesin"
+                className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl outline-none text-sm focus:ring-2 focus:ring-green-500"
+              />
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => setTransferTarget(null)}
+                className="flex-1 px-4 py-2.5 rounded-xl border border-gray-200 text-gray-600 font-bold text-sm hover:bg-gray-50 transition-colors"
+              >
+                Batal
+              </button>
+              <button
+                onClick={handleTransfer}
+                disabled={transferSaving || !Number(transferAmount) || Number(transferAmount) > transferTarget.sisa}
+                className="flex-1 px-4 py-2.5 rounded-xl bg-green-600 hover:bg-green-700 disabled:opacity-40 text-white font-bold text-sm transition-colors"
+              >
+                {transferSaving ? "Menyimpan..." : "Pindahkan"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
