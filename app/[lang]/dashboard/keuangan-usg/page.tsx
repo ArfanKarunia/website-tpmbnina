@@ -64,6 +64,7 @@ export default function KeuanganUSGPage() {
   const [transferAmount, setTransferAmount] = useState("");
   const [transferNote, setTransferNote] = useState("");
   const [transferSaving, setTransferSaving] = useState(false);
+  const [detailEnvelope, setDetailEnvelope] = useState<string | null>(null);
 
   useEffect(() => {
     const fetchRole = async () => {
@@ -324,6 +325,12 @@ export default function KeuanganUSGPage() {
                         {formatRupiah(isLaba ? result.labaAkhir : env.sisa)}
                       </p>
                     </div>
+                    <button
+                      onClick={() => setDetailEnvelope(detailEnvelope === env.key ? null : env.key)}
+                      className="text-[11px] font-bold text-gray-600 bg-white border border-gray-200 hover:bg-gray-100 px-3 py-1.5 rounded-lg transition-colors shrink-0"
+                    >
+                      {detailEnvelope === env.key ? "Tutup Rincian" : "Lihat Rincian"}
+                    </button>
                     {canTransfer && (
                       <button
                         onClick={() => openTransfer(env.key, env.label, isLaba ? result.labaAkhir : env.sisa)}
@@ -337,6 +344,41 @@ export default function KeuanganUSGPage() {
               );
             })}
           </div>
+
+          {/* RINCIAN PENGELUARAN PER AMPLOP */}
+          {detailEnvelope && (() => {
+            const env = result.envelopes.find((e) => e.key === detailEnvelope);
+            const items = expenses.filter((e) => e.envelope === detailEnvelope);
+            if (!env) return null;
+            return (
+              <div className="bg-white border border-gray-200 rounded-3xl p-6 space-y-2 shadow-sm animate-in fade-in slide-in-from-top-2">
+                <div className="flex flex-wrap justify-between gap-2">
+                  <p className="text-sm font-bold text-gray-800">Rincian Pengeluaran — {env.label}</p>
+                  <p className="text-xs text-gray-500">
+                    Total keluar <span className="font-black text-red-500">{formatRupiah(env.keluar)}</span>
+                    {" "}dari jatah {formatRupiah(env.jatah)}
+                  </p>
+                </div>
+                {items.length === 0 ? (
+                  <p className="text-xs text-gray-400 italic">Belum ada pengeluaran dari amplop ini bulan ini.</p>
+                ) : (
+                  <div className="divide-y divide-gray-100">
+                    {items.map((e) => (
+                      <div key={e.id} className="flex items-center justify-between gap-3 py-2 text-xs">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-gray-800 truncate">{e.description}</p>
+                          <p className="text-gray-400">
+                            {new Date(e.date).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}
+                          </p>
+                        </div>
+                        <span className="font-black text-red-500 shrink-0">-{formatRupiah(Number(e.amount))}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* CATAT PENGELUARAN USG */}
           <div className="bg-white rounded-3xl border border-gray-100 shadow-sm p-6 mt-10 space-y-4">

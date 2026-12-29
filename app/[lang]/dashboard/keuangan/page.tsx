@@ -83,6 +83,7 @@ export default function KeuanganPage() {
   const [transferAmount, setTransferAmount] = useState("");
   const [transferNote, setTransferNote] = useState("");
   const [transferSaving, setTransferSaving] = useState(false);
+  const [detailEnvelope, setDetailEnvelope] = useState<string | null>(null);
 
   const fetchTransfers = async () => {
     const period = (startDate || today).substring(0, 7);
@@ -589,6 +590,12 @@ export default function KeuanganPage() {
                                 {formatRupiah(isLaba ? result.labaAkhir : env.sisa)}
                               </p>
                             </div>
+                            <button
+                              onClick={() => setDetailEnvelope(detailEnvelope === env.key ? null : env.key)}
+                              className="text-[11px] font-bold text-gray-600 bg-white border border-gray-200 hover:bg-gray-100 px-3 py-1.5 rounded-lg transition-colors shrink-0"
+                            >
+                              {detailEnvelope === env.key ? "Tutup Rincian" : "Lihat Rincian"}
+                            </button>
                             {!isLaba && env.sisa > 0 && (
                               <button
                                 onClick={() => {
@@ -606,6 +613,44 @@ export default function KeuanganPage() {
                     })}
                   </div>
                 )}
+
+                {detailEnvelope && (() => {
+                  const env = result.envelopes.find((e) => e.key === detailEnvelope);
+                  const items = classified
+                    .filter((c) => c.envelope === detailEnvelope)
+                    .sort((a, b) => (a.trx.date < b.trx.date ? 1 : -1));
+                  if (!env) return null;
+                  return (
+                    <div className="border border-gray-200 rounded-2xl p-4 space-y-2 bg-gray-50/60 animate-in fade-in slide-in-from-top-2">
+                      <div className="flex flex-wrap justify-between gap-2">
+                        <p className="text-sm font-bold text-gray-800">Rincian Pengeluaran — {env.label}</p>
+                        <p className="text-xs text-gray-500">
+                          Total keluar <span className="font-black text-red-500">{formatRupiah(env.keluar)}</span>
+                          {" "}dari jatah {formatRupiah(env.jatah)}
+                        </p>
+                      </div>
+                      {items.length === 0 ? (
+                        <p className="text-xs text-gray-400 italic">Belum ada pengeluaran dari amplop ini pada periode terpilih.</p>
+                      ) : (
+                        <div className="divide-y divide-gray-200/70">
+                          {items.map((c) => (
+                            <div key={c.trx.id} className="flex items-center justify-between gap-3 py-2 text-xs">
+                              <div className="min-w-0">
+                                <p className="font-semibold text-gray-800 truncate">{c.trx.description}</p>
+                                <p className="text-gray-400">
+                                  {new Date(c.trx.date).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}
+                                  {" • "}{c.trx.category}
+                                  {!c.classified ? " • belum terklasifikasi" : ""}
+                                </p>
+                              </div>
+                              <span className="font-black text-red-500 shrink-0">-{formatRupiah(Number(c.trx.amount) || 0)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {unclassified.length > 0 && (
                   <p className="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
