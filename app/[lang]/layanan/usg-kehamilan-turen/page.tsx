@@ -4,29 +4,44 @@ import Navbar from "../../../components/Navbar";
 import Footer from "../../../components/Footer";
 import FloatingWhatsApp from "../../../components/FloatingWhatsApp";
 import { getDictionary } from "../../../utils/get-dictionary";
+import {
+  USG_DAY_NAMES,
+  fetchUsgScheduleServer,
+  formatUsgTime,
+  getActiveUsgDayNames,
+  getActiveUsgSchedule,
+  getUsgScheduleSummary,
+  joinDayNames,
+} from "@/lib/usgSchedule";
 
-// Halaman jawaban USG (SEO/AEO/GEO) — fakta dikonfirmasi 20 Desember 2026:
-// harga sesuai formulir reservasi live (harga tetap, keputusan Bidan Nina),
-// termasuk cetak hasil foto; jadwal Selasa/Jumat/Sabtu/Minggu; klinik buka
-// 06.00–20.00 WIB; bawa Buku KIA + KTP; USG bisa BPJS, langsung datang.
+// Halaman jawaban USG (SEO/AEO/GEO) — harga dikonfirmasi 20 Desember 2026
+// dan termasuk cetak hasil foto. Jadwal dibaca dari pengaturan owner di
+// dashboard Harga & Jadwal USG; nilai bawaan per 31 Desember 2026 adalah
+// Selasa 14.00–16.00, Jumat 13.00–15.00, Sabtu 14.00–16.00, dan
+// Minggu 09.00–11.00 WIB. Klinik buka 06.00–20.00 WIB; bawa Buku KIA +
+// KTP; USG bisa BPJS, langsung datang.
 
-export const metadata: Metadata = {
-  title: "USG Kehamilan 2D, 3D, 4D di Turen, Malang — Harga & Jadwal | TPMB Nina Rahayu",
-  description:
-    "USG kehamilan 2D mulai Rp100.000, 3D mulai Rp150.000, 4D mulai Rp220.000 di TPMB Nina Rahayu, Gedog Wetan, Turen, Kab. Malang. Harga termasuk cetak hasil foto, bisa BPJS. Jadwal USG Selasa, Jumat, Sabtu, Minggu. Reservasi online tersedia.",
-  alternates: {
-    canonical: "https://www.tpmbnina.com/id/layanan/usg-kehamilan-turen",
-  },
-  openGraph: {
-    title: "USG Kehamilan 2D, 3D, 4D di Turen, Malang — Harga & Jadwal",
-    description:
-      "Harga USG mulai Rp100.000 termasuk cetak hasil foto, bisa BPJS, di TPMB Nina Rahayu Gedog Wetan, Turen, Malang.",
-    url: "https://www.tpmbnina.com/id/layanan/usg-kehamilan-turen",
-    siteName: "TPMB Nina Rahayu",
-    locale: "id_ID",
-    type: "website",
-  },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const schedule = await fetchUsgScheduleServer();
+  const activeDays = joinDayNames(getActiveUsgDayNames(schedule));
+
+  return {
+    title: "USG Kehamilan 2D, 3D, 4D di Turen, Malang — Harga & Jadwal | TPMB Nina Rahayu",
+    description: `USG kehamilan 2D mulai Rp100.000, 3D mulai Rp150.000, 4D mulai Rp220.000 di TPMB Nina Rahayu, Gedog Wetan, Turen, Kab. Malang. Harga termasuk cetak hasil foto, bisa BPJS. Jadwal USG ${activeDays}. Reservasi online tersedia.`,
+    alternates: {
+      canonical: "https://www.tpmbnina.com/id/layanan/usg-kehamilan-turen",
+    },
+    openGraph: {
+      title: "USG Kehamilan 2D, 3D, 4D di Turen, Malang — Harga & Jadwal",
+      description:
+        "Harga USG mulai Rp100.000 termasuk cetak hasil foto, bisa BPJS, di TPMB Nina Rahayu Gedog Wetan, Turen, Malang.",
+      url: "https://www.tpmbnina.com/id/layanan/usg-kehamilan-turen",
+      siteName: "TPMB Nina Rahayu",
+      locale: "id_ID",
+      type: "website",
+    },
+  };
+}
 
 const PAKET = [
   { nama: "USG 2D (Hitam Putih)", harga: 100000 },
@@ -40,68 +55,7 @@ const PAKET = [
   { nama: "USG 4D (Berwarna)", harga: 270000 },
 ];
 
-const JADWAL = [
-  { hari: "Selasa", jam: "15.00–17.00 WIB" },
-  { hari: "Jumat", jam: "13.00–15.00 WIB" },
-  { hari: "Sabtu", jam: "14.00–16.00 WIB" },
-  { hari: "Minggu", jam: "14.00–16.00 WIB" },
-];
-
-const FAQ = [
-  {
-    q: "Berapa harga USG 4D di TPMB Nina Rahayu?",
-    a: "USG 4D hitam putih Rp220.000 dan USG 4D berwarna Rp270.000 (per 20 Desember 2026). Harga sudah termasuk cetak hasil foto.",
-  },
-  {
-    q: "USG tersedia hari apa saja?",
-    a: "Jadwal USG di TPMB Nina Rahayu: Selasa 15.00–17.00, Jumat 13.00–15.00, Sabtu 14.00–16.00, dan Minggu 14.00–16.00 WIB. Reservasi online dibuka melalui halaman Reservasi USG.",
-  },
-  {
-    q: "Apakah USG bisa memakai BPJS?",
-    a: "Bisa. USG di TPMB Nina Rahayu dapat memakai BPJS dan pasien bisa langsung datang, tanpa perlu rujukan terlebih dahulu.",
-  },
-  {
-    q: "Apa yang perlu dibawa saat USG?",
-    a: "Bawa Buku KIA dan KTP. Disarankan datang lebih awal dari jam jadwal USG.",
-  },
-  {
-    q: "Di mana lokasi TPMB Nina Rahayu?",
-    a: "Jl. Raya Lesti RT03/RW11, Gedog Wetan, Turen, Kabupaten Malang, Jawa Timur 65175. Klinik buka setiap hari pukul 06.00–20.00 WIB.",
-  },
-  {
-    q: "Bagaimana cara reservasi USG?",
-    a: "Isi formulir di halaman Reservasi USG tpmbnina.com, pilih tanggal pada hari jadwal USG (Selasa, Jumat, Sabtu, atau Minggu) dan paket yang diinginkan. Bisa juga menghubungi WhatsApp 0813-3583-0986.",
-  },
-];
-
 const rupiah = (n: number) => `Rp${n.toLocaleString("id-ID")}`;
-
-const jsonLd = {
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "MedicalProcedure",
-      name: "USG Kehamilan 2D, 3D, dan 4D",
-      url: "https://www.tpmbnina.com/id/layanan/usg-kehamilan-turen",
-      provider: { "@id": "https://www.tpmbnina.com/#klinik" },
-      offers: PAKET.map((p) => ({
-        "@type": "Offer",
-        name: p.nama,
-        price: p.harga,
-        priceCurrency: "IDR",
-        availability: "https://schema.org/InStock",
-      })),
-    },
-    {
-      "@type": "FAQPage",
-      mainEntity: FAQ.map((f) => ({
-        "@type": "Question",
-        name: f.q,
-        acceptedAnswer: { "@type": "Answer", text: f.a },
-      })),
-    },
-  ],
-};
 
 export default async function UsgKehamilanTuren({
   params,
@@ -110,6 +64,66 @@ export default async function UsgKehamilanTuren({
 }) {
   const { lang } = await params;
   const dict = await getDictionary(lang);
+  const schedule = await fetchUsgScheduleServer();
+  const activeSchedule = getActiveUsgSchedule(schedule);
+  const activeDays = joinDayNames(getActiveUsgDayNames(schedule));
+  const scheduleSummary = getUsgScheduleSummary(schedule);
+  const jadwal = activeSchedule.map((item) => ({
+    hari: USG_DAY_NAMES[item.day_of_week],
+    jam: `${formatUsgTime(item.start_time)}–${formatUsgTime(item.end_time)} WIB`,
+  }));
+  const faq = [
+    {
+      q: "Berapa harga USG 4D di TPMB Nina Rahayu?",
+      a: "USG 4D hitam putih Rp220.000 dan USG 4D berwarna Rp270.000 (per 20 Desember 2026). Harga sudah termasuk cetak hasil foto.",
+    },
+    {
+      q: "USG tersedia hari apa saja?",
+      a: `Jadwal USG di TPMB Nina Rahayu: ${scheduleSummary} WIB. Reservasi online dibuka melalui halaman Reservasi USG.`,
+    },
+    {
+      q: "Apakah USG bisa memakai BPJS?",
+      a: "Bisa. USG di TPMB Nina Rahayu dapat memakai BPJS dan pasien bisa langsung datang, tanpa perlu rujukan terlebih dahulu.",
+    },
+    {
+      q: "Apa yang perlu dibawa saat USG?",
+      a: "Bawa Buku KIA dan KTP. Disarankan datang lebih awal dari jam jadwal USG.",
+    },
+    {
+      q: "Di mana lokasi TPMB Nina Rahayu?",
+      a: "Jl. Raya Lesti RT03/RW11, Gedog Wetan, Turen, Kabupaten Malang, Jawa Timur 65175. Klinik buka setiap hari pukul 06.00–20.00 WIB.",
+    },
+    {
+      q: "Bagaimana cara reservasi USG?",
+      a: `Isi formulir di halaman Reservasi USG tpmbnina.com, pilih tanggal pada hari jadwal USG (${activeDays}) dan paket yang diinginkan. Bisa juga menghubungi WhatsApp 0813-3583-0986.`,
+    },
+  ];
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "MedicalProcedure",
+        name: "USG Kehamilan 2D, 3D, dan 4D",
+        url: "https://www.tpmbnina.com/id/layanan/usg-kehamilan-turen",
+        provider: { "@id": "https://www.tpmbnina.com/#klinik" },
+        offers: PAKET.map((paket) => ({
+          "@type": "Offer",
+          name: paket.nama,
+          price: paket.harga,
+          priceCurrency: "IDR",
+          availability: "https://schema.org/InStock",
+        })),
+      },
+      {
+        "@type": "FAQPage",
+        mainEntity: faq.map((item) => ({
+          "@type": "Question",
+          name: item.q,
+          acceptedAnswer: { "@type": "Answer", text: item.a },
+        })),
+      },
+    ],
+  };
 
   return (
     <main className="min-h-screen bg-white">
@@ -131,8 +145,8 @@ export default async function UsgKehamilanTuren({
           BPJS — pasien bisa langsung datang.
         </p>
         <p className="text-gray-600 leading-relaxed mb-10">
-          Jadwal USG tersedia setiap <strong>Selasa, Jumat, Sabtu, dan
-          Minggu</strong>. Klinik buka setiap hari pukul 06.00–20.00 WIB.
+          Jadwal USG tersedia setiap <strong>{activeDays}</strong>. Klinik
+          buka setiap hari pukul 06.00–20.00 WIB.
           Reservasi bisa dilakukan online agar tidak perlu antre.
         </p>
 
@@ -164,7 +178,7 @@ export default async function UsgKehamilanTuren({
 
         <h2 className="text-2xl font-bold text-gray-900 mb-4">Jadwal USG & Reservasi</h2>
         <ul className="mb-6 space-y-2">
-          {JADWAL.map((j) => (
+          {jadwal.map((j) => (
             <li key={j.hari} className="flex justify-between border-b border-gray-100 pb-2">
               <span className="font-bold text-gray-800">{j.hari}</span>
               <span className="text-gray-600">{j.jam}</span>
@@ -198,7 +212,7 @@ export default async function UsgKehamilanTuren({
 
         <h2 className="text-2xl font-bold text-gray-900 mb-6">Pertanyaan yang Sering Ditanyakan</h2>
         <div className="space-y-6">
-          {FAQ.map((f) => (
+          {faq.map((f) => (
             <div key={f.q}>
               <h3 className="font-bold text-gray-900 mb-1">{f.q}</h3>
               <p className="text-gray-600 leading-relaxed">{f.a}</p>

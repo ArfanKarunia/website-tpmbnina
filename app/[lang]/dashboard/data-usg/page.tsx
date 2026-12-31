@@ -6,6 +6,16 @@ import {
   Search, Plus, Calendar, Clock, CheckCircle2, XCircle, 
   Users, Phone, Activity, AlertTriangle, CalendarDays, BarChart3, Pencil, Stethoscope, CalendarOff
 } from "lucide-react";
+import {
+  DEFAULT_USG_SCHEDULE,
+  fetchUsgSchedule,
+  getActiveUsgDayNames,
+  getUsgOperationalHours,
+  getUsgScheduleForDate,
+  joinDayNames,
+  timeToMinutes,
+  type UsgScheduleSetting,
+} from "@/lib/usgSchedule";
 
 interface USGPasien {
   id: string;
@@ -49,16 +59,10 @@ export default function DataUSGPage() {
 
   const [tarifUsg, setTarifUsg] = useState<{nama: string, harga: number}[]>([]);
   const [isTarifLoading, setIsTarifLoading] = useState(true);
+  const [schedule, setSchedule] = useState<UsgScheduleSetting[]>(DEFAULT_USG_SCHEDULE);
 
-  const getJamOperasional = (dateString: string) => {
-    if (!dateString) return "";
-    const day = new Date(dateString).getDay();
-    if (day === 2) return "15.00 - 17.00 WIB";
-    if (day === 5) return "13.00 - 15.00 WIB";
-    if (day === 6) return "14.00 - 16.00 WIB";
-    if (day === 0) return "14.00 - 16.00 WIB";
-    return "";
-  };
+  const getJamOperasional = (dateString: string) =>
+    getUsgOperationalHours(schedule, dateString);
 
   const isHariBuka = (dateString: string) => {
     if (closedDays.includes(dateString)) return false;
@@ -68,23 +72,25 @@ export default function DataUSGPage() {
 
   const isWaktuHabis = (dateString: string) => {
     if (!dateString) return false;
-    const now = new Date();
-    const todayISO = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+    const todayISO = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
     if (dateString !== todayISO) return false;
 
-    const currentHour = parseInt(now.toLocaleTimeString('en-GB', { hour: '2-digit', timeZone: 'Asia/Jakarta' }));
-    const currentMinute = parseInt(now.toLocaleTimeString('en-GB', { minute: '2-digit', timeZone: 'Asia/Jakarta' }));
-    const currentTime = currentHour + (currentMinute / 100); 
+    const setting = getUsgScheduleForDate(schedule, dateString);
+    if (!setting?.is_active) return false;
 
-    const day = new Date(dateString).getDay();
-    let closingTime = 24; 
-    if (day === 2) closingTime = 17.00; 
-    if (day === 5) closingTime = 15.00; 
-    if (day === 6) closingTime = 16.00; 
-    if (day === 0) closingTime = 17.00; 
+    const nowParts = new Intl.DateTimeFormat("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+      timeZone: "Asia/Jakarta",
+    }).formatToParts(new Date());
+    const currentHour = Number(nowParts.find((part) => part.type === "hour")?.value || 0);
+    const currentMinute = Number(nowParts.find((part) => part.type === "minute")?.value || 0);
 
-    return currentTime >= closingTime;
+    return currentHour * 60 + currentMinute >= timeToMinutes(setting.end_time);
   };
+
+  const activeDayLabel = joinDayNames(getActiveUsgDayNames(schedule));
 
   const handleDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const date = e.target.value;
@@ -128,6 +134,14 @@ export default function DataUSGPage() {
     if (!error && data) setPatients(data);
     setLoading(false);
   };
+
+  useEffect(() => {
+    fetchUsgSchedule(supabase).then((result) => setSchedule(result.schedule));
+  }, [supabase]);
+
+  useEffect(() => {
+    setNewPatient(prev => ({ ...prev, jam_reservasi: getUsgOperationalHours(schedule, prev.tanggal_reservasi || selectedDate) }));
+  }, [schedule, selectedDate]);
 
   useEffect(() => {
     fetchClosedDays();
@@ -404,7 +418,7 @@ export default function DataUSGPage() {
             <p className="text-xs md:text-sm mt-1">
               {closedDays.includes(selectedDate) 
                 ? "Jadwal USG pada tanggal ini telah ditutup secara manual oleh Admin." 
-                : "Pelayanan USG hanya tersedia di hari Selasa, Jumat, Sabtu, dan Minggu."}
+                : `Pelayanan USG hanya tersedia di hari ${activeDayLabel}.`}
             </p>
           </div>
         </div>

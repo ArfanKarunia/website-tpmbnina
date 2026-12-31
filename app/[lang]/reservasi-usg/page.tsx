@@ -3,6 +3,17 @@
 import { useState, useEffect } from "react";
 import { createClient } from "@/app/utils/supabase/client";
 import { User, Phone, Calendar, CheckCircle2, AlertCircle, Activity, MapPin, Heart, Baby, Clock } from "lucide-react";
+import {
+  DEFAULT_USG_SCHEDULE,
+  USG_DAY_SHORT_NAMES,
+  fetchUsgSchedule,
+  getActiveUsgDayNames,
+  getUsgOperationalHours,
+  getUsgScheduleForDate,
+  joinDayNames,
+  timeToMinutes,
+  type UsgScheduleSetting,
+} from "@/lib/usgSchedule";
 
 export default function ReservasiUSGPublic() {
   const supabase = createClient();
@@ -15,6 +26,7 @@ export default function ReservasiUSGPublic() {
   const [isTarifLoading, setIsTarifLoading] = useState(true);
 
   const [closedDays, setClosedDays] = useState<{date: string, reason: string}[]>([]);
+  const [schedule, setSchedule] = useState<UsgScheduleSetting[]>(DEFAULT_USG_SCHEDULE);
   
   const [newPatient, setNewPatient] = useState({
     kode_referensi: "", 
@@ -27,6 +39,10 @@ export default function ReservasiUSGPublic() {
       // Ambil hari libur
       const { data: closedData } = await supabase.from("usg_closed_days").select("date, reason");
       if (closedData) setClosedDays(closedData);
+
+      // Ambil jadwal yang diatur owner dari dashboard Harga & Jadwal USG.
+      const scheduleResult = await fetchUsgSchedule(supabase);
+      setSchedule(scheduleResult.schedule);
 
       // Ambil harga dinamis dari CMS
       setIsTarifLoading(true);
@@ -58,46 +74,47 @@ export default function ReservasiUSGPublic() {
   
   const formatRupiah = (angka: number) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 0 }).format(angka);
 
-  const getJamOperasional = (dateString: string) => {
-    if (!dateString) return "";
-    const [y, m, d] = dateString.split('-');
-    const day = new Date(parseInt(y), parseInt(m) - 1, parseInt(d)).getDay();
-
-    if (day === 2) return "15.00 - 17.00 WIB";
-    if (day === 5) return "13.00 - 15.00 WIB";
-    if (day === 6) return "14.00 - 16.00 WIB";
-    if (day === 0) return "14.00 - 16.00 WIB";
-    return ""; 
-  };
+  const getJamOperasional = (dateString: string) =>
+    getUsgOperationalHours(schedule, dateString);
 
   const isWaktuHabis = (dateString: string) => {
     if (!dateString) return false;
+    if (dateString !== getTodayWIB()) return false;
 
-    const now = new Date();
-    const todayISO = getTodayWIB();
+    const setting = getUsgScheduleForDate(schedule, dateString);
+    if (!setting?.is_active) return false;
 
-    if (dateString !== todayISO) return false;
+    const nowParts = new Intl.DateTimeFormat("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+      timeZone: "Asia/Jakarta",
+    }).formatToParts(new Date());
+    const currentHour = Number(nowParts.find((part) => part.type === "hour")?.value || 0);
+    const currentMinute = Number(nowParts.find((part) => part.type === "minute")?.value || 0);
 
-    const currentHour = parseInt(now.toLocaleTimeString('en-GB', { hour: '2-digit', timeZone: 'Asia/Jakarta' }));
-    const currentMinute = parseInt(now.toLocaleTimeString('en-GB', { minute: '2-digit', timeZone: 'Asia/Jakarta' }));
-    const currentTime = currentHour + (currentMinute / 100); 
-
-    const [y, m, d] = dateString.split('-');
-    const day = new Date(parseInt(y), parseInt(m) - 1, parseInt(d)).getDay();
-
-    let closingTime = 24; 
-    if (day === 2) closingTime = 17.00; 
-    if (day === 5) closingTime = 15.00; 
-    if (day === 6) closingTime = 16.00; 
-    if (day === 0) closingTime = 16.00; 
-
-    return currentTime >= closingTime;
+    return currentHour * 60 + currentMinute >= timeToMinutes(setting.end_time);
   };
 
   const isHariBuka = (dateString: string) => {
     if (closedDays.some(d => d.date === dateString)) return false;
     return getJamOperasional(dateString) !== "";
   };
+
+  useEffect(() => {
+    if (!newPatient.tanggal_reservasi) return;
+    const jam = getUsgOperationalHours(schedule, newPatient.tanggal_reservasi);
+    setNewPatient((prev) =>
+      prev.jam_reservasi === jam ? prev : { ...prev, jam_reservasi: jam }
+    );
+  }, [schedule, newPatient.tanggal_reservasi]);
+
+  const activeDayLabel = joinDayNames(getActiveUsgDayNames(schedule));
+  const activeDayShortLabel = schedule
+    .filter((item) => item.is_active)
+    .sort((a, b) => ((a.day_of_week + 6) % 7) - ((b.day_of_week + 6) % 7))
+    .map((item) => USG_DAY_SHORT_NAMES[item.day_of_week])
+    .join(", ");
 
   const getLiburReason = (dateString: string) => {
     const closedData = closedDays.find(d => d.date === dateString);
@@ -119,7 +136,7 @@ export default function ReservasiUSGPublic() {
       if (liburManual) {
          throw new Error(`Pendaftaran ditolak. Klinik tutup pada tanggal tersebut karena: ${liburManual.reason}`);
       }
-      if (!isHariBuka(newPatient.tanggal_reservasi)) throw new Error("Pelayanan USG hanya tersedia di hari Selasa, Jumat, Sabtu, dan Minggu.");
+      if (!isHariBuka(newPatient.tanggal_reservasi)) throw new Error(`Pelayanan USG hanya tersedia di hari ${activeDayLabel}.`);
       if (isWaktuHabis(newPatient.tanggal_reservasi)) throw new Error("Jam operasional USG untuk hari ini sudah berakhir. Silakan pilih hari lain.");
 
       const { data: duplicateData } = await supabase
@@ -246,7 +263,7 @@ export default function ReservasiUSGPublic() {
         <form onSubmit={handleSubmit} className="space-y-4 md:space-y-5">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-5">
             <div>
-              <label className="block text-xs md:text-sm font-bold text-gray-700 mb-1 flex justify-between items-center">Pilih Tanggal <span className="text-[10px] md:text-xs text-pink-500 font-normal">*Sel, Jum, Sab, Min</span></label>
+              <label className="block text-xs md:text-sm font-bold text-gray-700 mb-1 flex justify-between items-center">Pilih Tanggal <span className="text-[10px] md:text-xs text-pink-500 font-normal">*{activeDayShortLabel}</span></label>
               <div className="relative">
                 <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18}/>
                 <input type="date" required min={minDate} value={newPatient.tanggal_reservasi} onChange={handleDateChange} className="w-full pl-10 pr-4 py-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-pink-500 outline-none font-medium text-gray-700 text-sm md:text-base appearance-none" />

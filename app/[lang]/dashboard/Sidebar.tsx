@@ -197,7 +197,7 @@ export default function Sidebar({ isSidebarOpen, setIsSidebarOpen }: SidebarProp
                 >
                   <Settings2 size={22} className={`shrink-0 ${pathname.includes("/dashboard/cms/harga-usg") ? "text-pink-600" : "text-gray-400"}`} />
                   <span className={`ml-3 whitespace-nowrap transition-all duration-300 overflow-hidden ${isSidebarOpen ? "w-auto opacity-100" : "w-0 opacity-0 hidden"}`}>
-                      Harga USG
+                      Harga & Jadwal USG
                   </span>
                 </Link>
               </li>

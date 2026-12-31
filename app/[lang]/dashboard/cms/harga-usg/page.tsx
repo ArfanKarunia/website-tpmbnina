@@ -12,7 +12,16 @@ import {
   RefreshCcw,
   Save,
   X,
+  Clock,
 } from "lucide-react";
+import {
+  DEFAULT_USG_SCHEDULE,
+  USG_DAY_NAMES,
+  USG_SCHEDULE_DISPLAY_ORDER,
+  fetchUsgSchedule,
+  timeToMinutes,
+  type UsgScheduleSetting,
+} from "@/lib/usgSchedule";
 
 interface USGPrice {
   id: string;
@@ -40,6 +49,13 @@ export default function HargaUSGCMSPage() {
     is_active: true,
   });
   const [isSaving, setIsSaving] = useState(false);
+
+  // Pengaturan jadwal USG (diubah owner/Bidan Nina tanpa perlu edit kode)
+  const [schedule, setSchedule] = useState<UsgScheduleSetting[]>(DEFAULT_USG_SCHEDULE);
+  const [isScheduleLoading, setIsScheduleLoading] = useState(true);
+  const [isScheduleSaving, setIsScheduleSaving] = useState(false);
+  const [scheduleMessage, setScheduleMessage] = useState("");
+  const [scheduleError, setScheduleError] = useState("");
 
   useEffect(() => {
     fetchData();
@@ -69,6 +85,15 @@ export default function HargaUSGCMSPage() {
     if (!error && data) {
       setPrices(data);
     }
+
+    const scheduleResult = await fetchUsgSchedule(supabase);
+    setSchedule(scheduleResult.schedule);
+    setScheduleError(
+      scheduleResult.error
+        ? "Pengaturan jadwal dari database belum terbaca. Jadwal bawaan tetap dipakai; pastikan migrasi jadwal USG sudah dijalankan sebelum menyimpan perubahan."
+        : ""
+    );
+    setIsScheduleLoading(false);
     setIsLoading(false);
   };
 
@@ -135,6 +160,65 @@ export default function HargaUSGCMSPage() {
     }
   };
 
+  const updateScheduleDay = (
+    dayOfWeek: number,
+    patch: Partial<UsgScheduleSetting>
+  ) => {
+    setSchedule((current) =>
+      current.map((item) =>
+        item.day_of_week === dayOfWeek ? { ...item, ...patch } : item
+      )
+    );
+    setScheduleMessage("");
+  };
+
+  const handleSaveSchedule = async () => {
+    const activeDays = schedule.filter((item) => item.is_active);
+    if (activeDays.length === 0) {
+      setScheduleError("Minimal satu hari USG harus aktif.");
+      return;
+    }
+
+    const invalidDay = schedule.find(
+      (item) => timeToMinutes(item.end_time) <= timeToMinutes(item.start_time)
+    );
+    if (invalidDay) {
+      setScheduleError(
+        `Jam selesai ${USG_DAY_NAMES[invalidDay.day_of_week]} harus lebih akhir dari jam mulai.`
+      );
+      return;
+    }
+
+    setIsScheduleSaving(true);
+    setScheduleError("");
+    setScheduleMessage("");
+
+    const { error } = await supabase
+      .from("usg_schedule_settings")
+      .upsert(
+        schedule.map((item) => ({
+          day_of_week: item.day_of_week,
+          is_active: item.is_active,
+          start_time: item.start_time,
+          end_time: item.end_time,
+          updated_at: new Date().toISOString(),
+        })),
+        { onConflict: "day_of_week" }
+      );
+
+    setIsScheduleSaving(false);
+    if (error) {
+      setScheduleError(
+        "Jadwal belum tersimpan. Pastikan migrasi pengaturan jadwal USG sudah dijalankan dan akun yang dipakai adalah owner."
+      );
+      return;
+    }
+
+    setScheduleMessage(
+      "Jadwal USG tersimpan. Halaman reservasi dan informasi USG akan mengikuti jadwal terbaru."
+    );
+  };
+
   const formatRupiah = (num: number) => {
     return new Intl.NumberFormat("id-ID", {
       style: "currency",
@@ -168,10 +252,10 @@ export default function HargaUSGCMSPage() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-gray-100">
         <div>
           <h1 className="text-xl md:text-2xl font-bold text-gray-800 flex items-center gap-2">
-            <Settings2 className="text-pink-600" /> Harga USG
+            <Settings2 className="text-pink-600" /> Harga & Jadwal USG
           </h1>
           <p className="text-gray-500 text-xs md:text-sm mt-1">
-            Kelola daftar layanan dan tarif USG secara dinamis.
+            Kelola tarif, hari, dan jam USG secara dinamis.
           </p>
         </div>
         <div className="flex gap-2">
@@ -189,6 +273,121 @@ export default function HargaUSGCMSPage() {
           </button>
         </div>
       </div>
+
+      <section className="bg-white rounded-2xl border border-pink-100 shadow-sm overflow-hidden">
+        <div className="p-4 md:p-6 border-b border-pink-50 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base md:text-lg font-bold text-gray-800 flex items-center gap-2">
+              <Clock className="text-pink-600" size={20} /> Pengaturan Jadwal USG
+            </h2>
+            <p className="text-gray-500 text-xs md:text-sm mt-1">
+              Aktifkan hari layanan dan atur jamnya. Perubahan berlaku untuk
+              reservasi online dan halaman informasi USG.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleSaveSchedule}
+            disabled={isScheduleLoading || isScheduleSaving}
+            className="inline-flex items-center justify-center gap-2 bg-pink-600 text-white px-4 py-2.5 rounded-xl hover:bg-pink-700 disabled:opacity-50 transition-colors text-sm font-bold shadow-md shrink-0"
+          >
+            {isScheduleSaving ? (
+              <RefreshCcw size={16} className="animate-spin" />
+            ) : (
+              <Save size={16} />
+            )}
+            Simpan Jadwal
+          </button>
+        </div>
+
+        <div className="p-4 md:p-6 space-y-3">
+          {scheduleError && (
+            <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl px-4 py-3 text-xs md:text-sm">
+              {scheduleError}
+            </div>
+          )}
+          {scheduleMessage && (
+            <div className="bg-green-50 border border-green-200 text-green-700 rounded-xl px-4 py-3 text-xs md:text-sm font-medium">
+              {scheduleMessage}
+            </div>
+          )}
+
+          {USG_SCHEDULE_DISPLAY_ORDER.map((dayOfWeek) => {
+            const item = schedule.find((row) => row.day_of_week === dayOfWeek);
+            if (!item) return null;
+            return (
+              <div
+                key={dayOfWeek}
+                className={`grid grid-cols-[1fr_auto] md:grid-cols-[180px_1fr_1fr_auto] items-center gap-3 rounded-2xl border px-4 py-3 transition-colors ${
+                  item.is_active
+                    ? "border-pink-100 bg-pink-50/50"
+                    : "border-gray-100 bg-gray-50/70"
+                }`}
+              >
+                <div>
+                  <p className="font-bold text-gray-800 text-sm md:text-base">
+                    {USG_DAY_NAMES[dayOfWeek]}
+                  </p>
+                  <p className={`text-xs font-semibold ${item.is_active ? "text-green-600" : "text-gray-400"}`}>
+                    {item.is_active ? "USG buka" : "USG tutup"}
+                  </p>
+                </div>
+
+                <label className="block">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-1">
+                    Jam mulai
+                  </span>
+                  <input
+                    type="time"
+                    value={item.start_time}
+                    disabled={!item.is_active || isScheduleLoading}
+                    onChange={(e) =>
+                      updateScheduleDay(dayOfWeek, { start_time: e.target.value })
+                    }
+                    className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-pink-500 outline-none text-sm font-bold text-gray-700 disabled:opacity-40"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-1">
+                    Jam selesai
+                  </span>
+                  <input
+                    type="time"
+                    value={item.end_time}
+                    disabled={!item.is_active || isScheduleLoading}
+                    onChange={(e) =>
+                      updateScheduleDay(dayOfWeek, { end_time: e.target.value })
+                    }
+                    className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-pink-500 outline-none text-sm font-bold text-gray-700 disabled:opacity-40"
+                  />
+                </label>
+
+                <label className="relative inline-flex items-center cursor-pointer justify-self-end">
+                  <input
+                    type="checkbox"
+                    className="sr-only peer"
+                    checked={item.is_active}
+                    disabled={isScheduleLoading}
+                    onChange={(e) =>
+                      updateScheduleDay(dayOfWeek, { is_active: e.target.checked })
+                    }
+                  />
+                  <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-pink-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-pink-600"></div>
+                  <span className="sr-only">
+                    Aktifkan USG hari {USG_DAY_NAMES[dayOfWeek]}
+                  </span>
+                </label>
+              </div>
+            );
+          })}
+
+          <p className="text-xs text-gray-400">
+            Semua jam memakai WIB. Hari yang dimatikan tidak dapat dipilih
+            pasien pada formulir reservasi.
+          </p>
+        </div>
+      </section>
 
       <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
