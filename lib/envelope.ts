@@ -72,21 +72,30 @@ export function pmbEnvelopeKey(categoryName: string): PmbEnvelope {
 }
 
 // Klasifikasi pengeluaran PMB → amplop. Urutan prioritas disepakati
-// user 29 Des 2026: kategori menang atas kata kunci keterangan.
+// user 29 Des 2026, dengan penyelamatan catatan lama per 31 Des 2026:
+// sebelum kategori Operasional dibuka untuk staff, staff terpaksa
+// mencatat "TAGIHAN ..." dan "BAYAR WIFI/LISTRIK/..." sebagai Lainnya.
+// Keterangan yang sangat jelas itu tetap diarahkan ke amplop yang benar,
+// sedangkan Lainnya lain (mis. "BAYAR MAKANAN IBUK") tetap Overhead.
 export function classifyPmbExpense(
   category: string,
   description: string
 ): { envelope: PmbEnvelope; classified: boolean } {
   const cat = (category || "").trim();
   const desc = (description || "").toUpperCase();
+  const isUtility = /\b(WIFI|WI-FI|LISTRIK|AIR|ATK|INTERNET)\b/.test(desc);
 
   if (cat === "Maintenance") return { envelope: "maintenance", classified: true };
-  if (cat === "Lainnya") return { envelope: "overhead", classified: true };
   if (cat === "Obat & Vitamin" || cat === "Alat Kesehatan") {
     return { envelope: "operasional_1", classified: true };
   }
+  if (isUtility && (desc.includes("BAYAR") || desc.includes("TAGIHAN"))) {
+    return { envelope: "operasional_2", classified: true };
+  }
   if (desc.includes("TAGIHAN")) return { envelope: "operasional_1", classified: true };
   if (desc.includes("GAJI")) return { envelope: "gaji_karyawan", classified: true };
+  if (cat === "Operasional") return { envelope: "operasional_2", classified: true };
+  if (cat === "Lainnya") return { envelope: "overhead", classified: true };
   if (desc.includes("BAYAR")) return { envelope: "operasional_2", classified: true };
   return { envelope: "overhead", classified: false };
 }

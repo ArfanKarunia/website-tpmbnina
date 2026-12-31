@@ -35,20 +35,15 @@ interface RekapHarianModalProps {
   userRole: string | null;
 }
 
-export default function RekapHarianModal({ isOpen, onClose, transactions, userRole }: RekapHarianModalProps) {
+export default function RekapHarianModal({ isOpen, onClose, transactions }: RekapHarianModalProps) {
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
   const [rekapDate, setRekapDate] = useState(today);
   const [isExporting, setIsExporting] = useState(false);
 
   const dailyRecap = useMemo(() => {
-    let dailyData = transactions.filter(t => t.date === rekapDate);
-
-    // LOGIKA ROLE: Sembunyikan "Operasional" & "Maintenance" untuk role selain owner
-    if (userRole !== 'owner') {
-      dailyData = dailyData.filter(t => 
-        !(t.type === 'out' && (t.category === 'Operasional' || t.category === 'Maintenance'))
-      );
-    }
+    // Staff ikut mencatat pengeluaran berdasarkan aturan baru, jadi
+    // Operasional & Maintenance ikut dihitung di Rekap Harian staff.
+    const dailyData = transactions.filter(t => t.date === rekapDate);
 
     const uniqueUmum = new Set();
     const uniqueKiaBpjs = new Set();
@@ -118,7 +113,7 @@ export default function RekapHarianModal({ isOpen, onClose, transactions, userRo
       net: netTunai,
       netTunai
     };
-  }, [transactions, rekapDate, userRole]);
+  }, [transactions, rekapDate]);
 
   const handleExportExcel = async () => {
     setIsExporting(true);

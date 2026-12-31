@@ -3,7 +3,6 @@
 import { useState, useEffect } from "react";
 import { X, Calculator, Save, Plus, Trash2 } from "lucide-react";
 import { createClient } from "@/app/utils/supabase/client";
-import { useRouter } from "next/navigation";
 import ActionModal from "./ActionModal";
 
 // Definisi Tipe Data Transaksi
@@ -35,18 +34,15 @@ interface CartItem {
 interface ModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onSaved?: () => void;
   transactionToEdit?: Transaction | null;
 }
 
-export default function AddTransactionModal({ isOpen, onClose, transactionToEdit }: ModalProps) {
+export default function AddTransactionModal({ isOpen, onClose, onSaved, transactionToEdit }: ModalProps) {
   const supabase = createClient();
-  const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   
-  // 🔥 CEK ROLE USER
-  const [userRole, setUserRole] = useState<string>("staff");
-
   // Data Obat & Cart
   const [medicineList, setMedicineList] = useState<Medicine[]>([]);
   const [selectedMedicineId, setSelectedMedicineId] = useState("");
@@ -68,12 +64,6 @@ export default function AddTransactionModal({ isOpen, onClose, transactionToEdit
   // 1. Fetch Data Awal (Role & Obat)
   useEffect(() => {
     const fetchInitData = async () => {
-      // Ambil Role
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user) {
-         const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).single();
-         if (profile) setUserRole(profile.role);
-      }
       // Ambil Obat
       const { data: meds } = await supabase.from("medicines").select("*").order("name", { ascending: true });
       if (meds) setMedicineList(meds);
@@ -166,7 +156,9 @@ export default function AddTransactionModal({ isOpen, onClose, transactionToEdit
   const handleSuccessClose = () => {
     setShowSuccessModal(false);
     onClose();
-    router.refresh();
+    // Halaman keuangan memperbarui data tanpa mengosongkan tabel,
+    // jadi posisi scroll pengguna tidak terlempar ke atas.
+    onSaved?.();
   };
 
   if (!isOpen && !showSuccessModal) return null;
@@ -327,14 +319,12 @@ export default function AddTransactionModal({ isOpen, onClose, transactionToEdit
                       <option value="Obat & Vitamin">Obat & Vitamin</option>
                       <option value="Alat Kesehatan">Alat Kesehatan</option>
                       
-                      {/* 🔥 FILTER KATEGORI BERDASARKAN ROLE (HANYA OWNER YANG BISA LIHAT) */}
-                      {userRole === 'owner' && (
-                        <>
-                           <option value="Operasional">Operasional</option>
-                           <option value="Maintenance">Maintenance</option>
-                        </>
-                      )}
-                      
+                      {/* Staff mencatat pengeluaran harian berdasarkan
+                          aturan baru, jadi kategori Operasional &
+                          Maintenance tersedia untuk semua role. */}
+                      <option value="Operasional">Operasional</option>
+                      <option value="Maintenance">Maintenance</option>
+
                       <option value="Lainnya">Lainnya</option>
                     </select>
                   </div>

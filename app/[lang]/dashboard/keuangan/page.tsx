@@ -153,8 +153,8 @@ export default function KeuanganPage() {
   }, [supabase]);
 
   // FUNGSI FETCH DARI SUPABASE
-  const fetchTransactions = async () => {
-    setIsLoading(true);
+  const fetchTransactions = async (showLoading = true) => {
+    if (showLoading) setIsLoading(true);
     
     let allFetchedData: Transaction[] = [];
     let fetchMore = true;
@@ -195,7 +195,7 @@ export default function KeuanganPage() {
     const uniqueData = Array.from(new Map(allFetchedData.map(item => [item.id, item])).values())
 
     setTransactions(uniqueData);
-    setIsLoading(false);
+    if (showLoading) setIsLoading(false);
     fetchSplits();
   };
 
@@ -221,16 +221,9 @@ export default function KeuanganPage() {
   };
 
   const filteredTransactions = useMemo(() => {
-    let result = transactions;
-    
-    // ROLE LOGIC: Sembunyikan "Operasional" & "Maintenance" untuk role selain owner
-    if (userRole !== 'owner') {
-      result = result.filter(t => 
-        !(t.type === 'out' && (t.category === 'Operasional' || t.category === 'Maintenance'))
-      );
-    }
-
-    return result.filter((t) => {
+    // Staff ikut mencatat pengeluaran berdasarkan aturan baru, jadi
+    // transaksi Operasional & Maintenance juga tampil untuk staff.
+    return transactions.filter((t) => {
       const matchSearch = t.description.toLowerCase().includes(searchTerm.toLowerCase());
       const matchCategory = filterCategory === "All" || t.category === filterCategory;
       
@@ -305,7 +298,7 @@ export default function KeuanganPage() {
             setIsActionModalOpen(false);
         } else {
             setModalType("success");
-            fetchTransactions();
+            fetchTransactions(false);
         }
     }
   };
@@ -350,7 +343,7 @@ export default function KeuanganPage() {
         <div className="flex flex-col sm:flex-row gap-2 w-full lg:w-auto mt-2 lg:mt-0">
            {/* Baris 1 di HP */}
            <div className="flex gap-2 w-full sm:w-auto">
-             <button onClick={fetchTransactions} className="flex-shrink-0 flex items-center justify-center p-2.5 rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 transition-colors">
+             <button onClick={() => fetchTransactions()} className="flex-shrink-0 flex items-center justify-center p-2.5 rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 transition-colors">
                 <RefreshCcw size={18} className={isLoading ? "animate-spin" : ""} />
              </button>
              <button 
@@ -697,7 +690,7 @@ export default function KeuanganPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {isLoading ? (
+              {isLoading && transactions.length === 0 ? (
                  <tr><td colSpan={7} className="px-6 py-8 text-center text-gray-400">Memuat data...</td></tr>
               ) : filteredTransactions.length > 0 ? (
                 filteredTransactions.map((trx) => {
@@ -814,7 +807,12 @@ export default function KeuanganPage() {
         </div>
       )}
 
-      <AddTransactionModal isOpen={isModalOpen} onClose={() => { setIsModalOpen(false); fetchTransactions(); }} transactionToEdit={editingTransaction} />
+      <AddTransactionModal
+        isOpen={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        onSaved={() => fetchTransactions(false)}
+        transactionToEdit={editingTransaction}
+      />
       <ActionModal isOpen={isActionModalOpen} onClose={handleCloseActionModal} onConfirm={executeAction} type={modalType} title={modalType === "delete" ? "Hapus Transaksi?" : "Berhasil!"} description={modalType === "delete" ? `Apakah Anda yakin ingin menghapus data "${deleteTarget?.name}"?` : "Data transaksi berhasil dihapus."} confirmText={modalType === "delete" ? "Hapus Sekarang" : "Tutup"} />
     </div>
   );
