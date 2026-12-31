@@ -135,6 +135,7 @@ export default function KeuanganPage() {
 
   // REKAP HARIAN STATES
   const [isRekapModalOpen, setIsRekapModalOpen] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
 
   // AMBIL ROLE USER SAAT HALAMAN DIMUAT
   useEffect(() => {
@@ -318,6 +319,49 @@ export default function KeuanganPage() {
     setIsModalOpen(true);
   };
 
+  const handleExportExcel = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
+    try {
+      const startPeriod = startDate.substring(0, 7);
+      const endPeriod = endDate.substring(0, 7);
+      const { data: transferData, error: transferError } = await supabase
+        .from("envelope_transfers")
+        .select("id, created_at, from_envelope, to_envelope, amount, note")
+        .eq("scope", "pmb")
+        .gte("period", startPeriod)
+        .lte("period", endPeriod)
+        .order("created_at", { ascending: true });
+      if (transferError) throw transferError;
+
+      const { buildKeuanganWorkbook } = await import("@/lib/keuanganExport");
+      const workbook = buildKeuanganWorkbook({
+        transactions,
+        splits,
+        transfers: transferData || [],
+        startDate,
+        endDate,
+      });
+      const buffer = await workbook.xlsx.writeBuffer();
+      const blob = new Blob([buffer], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `Laporan_Keuangan_TPMB_${startDate}_sampai_${endDate}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error("Gagal export Excel keuangan:", error);
+      alert("Export Excel gagal. Coba lagi setelah data selesai dimuat.");
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   const formatRupiah = (num: number) => {
     return new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 0 }).format(num);
   };
@@ -361,6 +405,16 @@ export default function KeuanganPage() {
              <button onClick={() => setIsRekapModalOpen(true)} className="flex-1 sm:w-auto flex items-center justify-center gap-1.5 bg-pink-100 text-pink-700 border border-pink-200 px-3 py-2.5 rounded-xl hover:bg-pink-200 transition-colors text-xs md:text-sm font-bold truncate">
                <Receipt size={16} className="shrink-0" /> Rekap Harian
              </button>
+
+             {userRole === "owner" && (
+               <button
+                 onClick={handleExportExcel}
+                 disabled={isExporting || isLoading}
+                 className="flex-1 sm:w-auto flex items-center justify-center gap-1.5 bg-green-600 text-white px-3 py-2.5 rounded-xl hover:bg-green-700 disabled:opacity-50 transition-colors text-xs md:text-sm font-bold shadow-md truncate"
+               >
+                 <Download size={16} className="shrink-0" /> {isExporting ? "Menyiapkan..." : "Export Excel"}
+               </button>
+             )}
 
              <button onClick={handleAdd} className="flex-1 sm:w-auto flex items-center justify-center gap-1.5 bg-blue-600 text-white px-3 py-2.5 rounded-xl hover:bg-blue-700 transition-colors text-xs md:text-sm font-bold shadow-md truncate">
                <Plus size={16} className="shrink-0" /> Catat Transaksi
